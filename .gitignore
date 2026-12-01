@@ -1,0 +1,17 @@
+# Secrets: passwords live only in .env on your machine
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# dbt: generated on every run
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+logs/
+
+# Client data: snapshots are real company data. Never commit them.
+deployments/*/snapshot/
