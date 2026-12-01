@@ -1,16 +1,107 @@
 version: 2
 
+# Raw layer: exact copies of source tables plus deployment config.
+# These tests check that a snapshot loaded completely and consistently.
+
 sources:
   - name: zammad
     schema: raw_zammad
+    description: Zammad lookup tables (snapshot). Ticket tables arrive in M1 (synthetic) and M7 (live).
     tables:
       - name: organizations
         columns:
           - name: id
             data_tests: [unique, not_null]
+          - name: name
+            data_tests: [not_null]
+      - name: users
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: login
+            data_tests: [unique, not_null]
+      - name: groups
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: ticket_state_types
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests:
+              - unique
+              - not_null
+              - has_mapping:
+                  description: Every state type used by a ticket state maps to a canonical status.
+                  arguments:
+                    to: source('config', 'status_map')
+                    field: source_state_type
+                  config:
+                    where: "id in (select state_type_id from raw_zammad.ticket_states)"
+      - name: ticket_states
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+          - name: state_type_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'ticket_state_types')
+                    field: id
+      - name: ticket_priorities
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests:
+              - unique
+              - not_null
+              - has_mapping:
+                  description: Every Zammad priority has a canonical fallback priority.
+                  arguments:
+                    to: source('config', 'priority_map')
+                    field: source_value
+                    to_where: "source = 'zammad_priority'"
+      - name: ticket_article_senders
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: ticket_article_types
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: history_types
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: history_objects
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: history_attributes
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
 
   - name: helpdesk
     schema: raw_helpdesk
+    description: Service Desk Agent reference data (snapshot).
     tables:
       - name: client_orgs
         columns:
@@ -27,3 +118,245 @@ sources:
                   arguments:
                     to: source('zammad', 'organizations')
                     field: id
+      - name: buildings
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: code
+            data_tests: [unique, not_null]
+          - name: canton
+            data_tests: [not_null]
+          - name: client_org_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'client_orgs')
+                    field: id
+      - name: units
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [building_id, unit_number]
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: building_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'buildings')
+                    field: id
+      - name: assets
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: building_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'buildings')
+                    field: id
+          - name: unit_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'units')
+                    field: id
+          - name: category
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'category_map')
+                    field: source_value
+                  config:
+                    severity: warn
+      - name: technicians
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: name
+            data_tests: [unique, not_null]
+      - name: contracts
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "valid_to is null or valid_to > valid_from"
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: contract_number
+            data_tests:
+              - unique
+              - not_null
+              - has_mapping:
+                  description: Every contract has its business-hours calendar configured (clause 1.2).
+                  arguments:
+                    to: source('config', 'contract_calendars')
+                    field: contract_number
+                  config:
+                    severity: warn
+          - name: client_org_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'client_orgs')
+                    field: id
+      - name: contract_coverage
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [contract_id, category]
+        columns:
+          - name: contract_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'contracts')
+                    field: id
+      - name: sla_rules
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [contract_id, urgency]
+          - expression_is_true:
+              arguments:
+                expression: "response_hours > 0 and resolution_hours >= response_hours"
+        columns:
+          - name: contract_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'contracts')
+                    field: id
+          - name: urgency
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'priority_map')
+                    field: source_value
+                    to_where: "source = 'urgency'"
+      - name: documents
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: contract_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'contracts')
+                    field: id
+      - name: enum_values
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [enum_name, value]
+        columns:
+          - name: value
+            data_tests:
+              - has_mapping:
+                  description: Every help desk urgency maps to a canonical priority.
+                  name: urgency_values_have_priority_mapping
+                  arguments:
+                    to: source('config', 'priority_map')
+                    field: source_value
+                    to_where: "source = 'urgency'"
+                  config:
+                    where: "enum_name = 'urgency_level'"
+              - has_mapping:
+                  description: Every help desk fm_category maps to a canonical category. Warns until category_map is complete.
+                  name: fm_category_values_have_category_mapping
+                  arguments:
+                    to: source('config', 'category_map')
+                    field: source_value
+                  config:
+                    where: "enum_name = 'fm_category'"
+                    severity: warn
+
+  - name: config
+    schema: raw_config
+    description: Deployment config, pack values and generated calendars, written by the loader.
+    tables:
+      - name: deployment_info
+      - name: pack_values
+      - name: settings
+      - name: capabilities
+      - name: priority_map
+        columns:
+          - name: priority
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'pack_values')
+                    field: value
+                    to_where: "enum_name = 'priority'"
+      - name: status_map
+        columns:
+          - name: status
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'pack_values')
+                    field: value
+                    to_where: "enum_name = 'status'"
+      - name: category_map
+        columns:
+          - name: category
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'pack_values')
+                    field: value
+                    to_where: "enum_name = 'category'"
+      - name: zammad_users
+        columns:
+          - name: login
+            data_tests:
+              - relationships:
+                  description: Configured technical users exist in Zammad.
+                  arguments:
+                    to: source('zammad', 'users')
+                    field: login
+      - name: contract_calendars
+        columns:
+          - name: contract_number
+            data_tests:
+              - relationships:
+                  description: Config only names contracts that exist.
+                  arguments:
+                    to: source('helpdesk', 'contracts')
+                    field: contract_number
+          - name: calendar_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('config', 'calendars')
+                    field: calendar_id
+      - name: calendars
+        columns:
+          - name: calendar_id
+            data_tests: [unique, not_null]
+      - name: calendar_holidays
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [calendar_id, holiday_date]
+        columns:
+          - name: calendar_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('config', 'calendars')
+                    field: calendar_id
+
+  - name: ops
+    schema: ops
+    tables:
+      - name: load_runs
+        description: One row per table per load. Used for freshness in trust receipts.
+        columns:
+          - name: load_run_id
+            data_tests: [not_null]

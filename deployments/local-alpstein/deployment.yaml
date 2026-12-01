@@ -73,11 +73,19 @@ status_map:
   merged: cancelled
   removed: cancelled
 
-# Help desk fm_category -> pack category.
-# Deliberately incomplete: in Step 10 a test lists every unmapped value
-# from your real data, and you fill the rest in then.
+# Help desk fm_category -> pack category. All 11 values, matching contract section 3.
 category_map:
-  pest_control: pest_control
+  heating: hvac              # clause 3.1
+  plumbing_water: plumbing   # clause 3.2
+  electrical: electrical     # clause 3.3
+  elevator: lifts            # clause 3.4
+  ventilation: hvac          # clause 3.5
+  doors_locks: building_fabric   # clause 3.6
+  appliances: other          # clause 3.7: no pack category; see note
+  cleaning: cleaning         # clause 3.8
+  pest_control: pest_control # clause 3.9
+  structural: building_fabric    # clause 3.10
+  other: other               # clause 3.11
 
 # Business hours per contract, from each contract's clause 1.2.
 contract_calendars:
