@@ -1,0 +1,9 @@
+# Pinned. Change versions deliberately and note why in the commit.
+dbt-core==1.12.7
+dbt-postgres==1.11.0
+psycopg[binary]==3.3.9
+pyyaml==6.0.4
+
+# Must match the version the help desk's sla.py uses, otherwise holiday
+# lists can differ and the SLA cross-check fails for the wrong reason.
+holidays==0.109

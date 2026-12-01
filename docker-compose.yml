@@ -7,17 +7,35 @@ services:
       POSTGRES_DB: ${ANALYTICS_DB_NAME:-analytics}
       POSTGRES_USER: ${ANALYTICS_DB_USER:-analytics}
       POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
-      ANALYTICS_READER_PASSWORD: ${ANALYTICS_READER_PASSWORD:?Set ANALYTICS_READER_PASSWORD in .env} 
+      ANALYTICS_READER_PASSWORD: ${ANALYTICS_READER_PASSWORD:?Set ANALYTICS_READER_PASSWORD in .env}
     ports:
       - "127.0.0.1:${ANALYTICS_DB_PORT:-5434}:5432"
     volumes:
       - analytics_db_data:/var/lib/postgresql/data
-      - ./infra/analytics-db/init:/docker-entrypoint-initdb.d:ro  
+      - ./infra/analytics-db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
+
+  tools:
+    build: ./tools
+    profiles: ["tools"]
+    depends_on:
+      analytics-db:
+        condition: service_healthy
+    environment:
+      ANALYTICS_DB_HOST: analytics-db
+      ANALYTICS_DB_PORT: "5432"
+      ANALYTICS_DB_NAME: ${ANALYTICS_DB_NAME:-analytics}
+      ANALYTICS_DB_USER: ${ANALYTICS_DB_USER:-analytics}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD}
+      DEPLOYMENT: ${DEPLOYMENT:-local-alpstein}
+      DBT_PROFILES_DIR: /app/dbt
+    working_dir: /app
+    volumes:
+      - .:/app
 
 volumes:
   analytics_db_data:
