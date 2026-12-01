@@ -1,0 +1,1 @@
+"""Data agent framework core: industry-agnostic ingestion, config and calendars."""
