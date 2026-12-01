@@ -1,0 +1,124 @@
+# Service Desk Agent connector (the help desk's own Postgres database).
+#
+# Not exported on purpose:
+# - unit_contacts: links occupants to units (personal data)
+# - document_chunks: contract text, used by the knowledge server, not analytics
+# - agent_runs, extractions, tool_calls, approvals, technician_slots:
+#   operational data, generated synthetically in M1 and read live in M7
+
+connector: servicedesk_agent
+tested_versions: ["migrations 1-6 (2026-11)"]
+
+tables:
+  client_orgs:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: zammad_org_id, type: bigint}
+      - {name: code, type: text}
+      - {name: created_at, type: timestamptz}
+
+  buildings:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: client_org_id, type: bigint}
+      - {name: code, type: text}
+      - {name: name, type: text}
+      - {name: street, type: text}
+      - {name: postal_code, type: text}
+      - {name: city, type: text}
+      - {name: canton, type: text}
+      - {name: region, type: text}
+
+  units:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: building_id, type: bigint}
+      - {name: unit_number, type: text}
+      - {name: floor, type: integer}
+      - {name: type, type: text, expr: "type::text"}
+
+  assets:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: building_id, type: bigint}
+      - {name: unit_id, type: bigint}
+      - {name: category, type: text, expr: "category::text"}
+      - {name: asset_type, type: text}
+      - {name: manufacturer, type: text}
+      - {name: model, type: text}
+      - {name: installed_on, type: date}
+      - {name: last_service_on, type: date}
+
+  technicians:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+      - {name: skills, type: "text[]", expr: "skills::text[]"}
+      - {name: region, type: text}
+      - {name: active, type: boolean}
+
+  contracts:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: client_org_id, type: bigint}
+      - {name: contract_number, type: text}
+      - {name: tier, type: text, expr: "tier::text"}
+      - {name: status, type: text, expr: "status::text"}
+      - {name: valid_from, type: date}
+      - {name: valid_to, type: date}
+      - {name: cost_limit_rappen, type: integer}
+      - {name: after_hours_service, type: boolean}
+
+  contract_coverage:
+    primary_key: [contract_id, category]
+    columns:
+      - {name: contract_id, type: bigint}
+      - {name: category, type: text, expr: "category::text"}
+      - {name: covered, type: boolean}
+      - {name: clause_ref, type: text}
+      - {name: notes, type: text}
+
+  sla_rules:
+    primary_key: [contract_id, urgency]
+    columns:
+      - {name: contract_id, type: bigint}
+      - {name: urgency, type: text, expr: "urgency::text"}
+      - {name: response_hours, type: integer}
+      - {name: resolution_hours, type: integer}
+      - {name: business_hours_only, type: boolean}
+      - {name: clause_ref, type: text}
+
+  documents:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: doc_type, type: text, expr: "doc_type::text"}
+      - {name: title, type: text}
+      - {name: version, type: text}
+      - {name: valid_from, type: date}
+      - {name: client_org_id, type: bigint}
+      - {name: contract_id, type: bigint}
+      - {name: building_id, type: bigint}
+      - {name: source_path, type: text}
+      - {name: content_hash, type: text}
+      - {name: created_at, type: timestamptz}
+
+  enum_values:
+    # Every allowed value of every enum in the source, so tests can check
+    # that each one has a canonical mapping (e.g. all 11 fm_category values).
+    primary_key: [enum_name, value]
+    source_query: >-
+      SELECT t.typname::text AS enum_name, e.enumsortorder::real AS sort_order, e.enumlabel::text AS value
+      FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE n.nspname = 'public'
+    columns:
+      - {name: enum_name, type: text}
+      - {name: sort_order, type: real}
+      - {name: value, type: text}

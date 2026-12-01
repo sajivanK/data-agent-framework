@@ -1,0 +1,90 @@
+# Zammad connector: which tables we read and their raw shape.
+# Timestamps stay `timestamp` (Zammad stores UTC without a time zone).
+# They become timestamptz in staging, not here.
+
+connector: zammad
+tested_versions: ["7.2.3"]
+
+tables:
+  organizations:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+      - {name: active, type: boolean}
+      - {name: vip, type: boolean}
+      - {name: created_at, type: timestamp}
+      - {name: updated_at, type: timestamp}
+
+  users:
+    # Only the technical users the mapping needs (system, service agent).
+    # Never export people's contact data.
+    primary_key: [id]
+    where: "login IN ({zammad_user_logins})"
+    columns:
+      - {name: id, type: bigint}
+      - {name: login, type: text}
+
+  groups:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+      - {name: active, type: boolean}
+
+  ticket_state_types:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+
+  ticket_states:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: state_type_id, type: bigint}
+      - {name: name, type: text}
+      - {name: next_state_id, type: bigint}
+      - {name: ignore_escalation, type: boolean}
+      - {name: default_create, type: boolean}
+      - {name: default_follow_up, type: boolean}
+      - {name: default_close, type: boolean}
+      - {name: active, type: boolean}
+
+  ticket_priorities:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+      - {name: default_create, type: boolean}
+      - {name: active, type: boolean}
+
+  ticket_article_senders:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+
+  ticket_article_types:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+
+  history_types:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+
+  history_objects:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
+
+  history_attributes:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: name, type: text}
