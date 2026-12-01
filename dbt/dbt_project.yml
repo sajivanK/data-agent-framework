@@ -1,0 +1,17 @@
+name: data_agent_framework
+version: "0.1.0"
+config-version: 2
+profile: analytics
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+target-path: target
+clean-targets: [target, logs]
+
+# Save the failing rows of every test in the verification schema.
+# The verification engine (M4) builds trust receipts from these tables.
+data_tests:
+  data_agent_framework:
+    +store_failures: true
+    +schema: verification

@@ -1,0 +1,29 @@
+version: 2
+
+sources:
+  - name: zammad
+    schema: raw_zammad
+    tables:
+      - name: organizations
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+
+  - name: helpdesk
+    schema: raw_helpdesk
+    tables:
+      - name: client_orgs
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: code
+            data_tests: [unique, not_null]
+          - name: zammad_org_id
+            data_tests:
+              - unique
+              - not_null
+              - relationships:
+                  description: Cross-source. Every client exists as an organization in Zammad.
+                  arguments:
+                    to: source('zammad', 'organizations')
+                    field: id

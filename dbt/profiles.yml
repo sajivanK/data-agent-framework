@@ -1,0 +1,12 @@
+analytics:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('ANALYTICS_DB_HOST', 'localhost') }}"
+      port: "{{ env_var('ANALYTICS_DB_PORT', '5434') | as_number }}"
+      dbname: "{{ env_var('ANALYTICS_DB_NAME', 'analytics') }}"
+      user: "{{ env_var('ANALYTICS_DB_USER', 'analytics') }}"
+      password: "{{ env_var('ANALYTICS_DB_PASSWORD') }}"
+      schema: staging
+      threads: 4
