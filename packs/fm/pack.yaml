@@ -1,0 +1,44 @@
+# FM pack: canonical value lists. Every deployment maps its source values
+# into these. The full model is described in packs/fm/SPEC.md.
+
+pack: fm
+spec_version: "0.3"
+
+values:
+  category:
+    - hvac
+    - electrical
+    - plumbing
+    - fire_safety
+    - lifts
+    - building_fabric
+    - security
+    - cleaning
+    - grounds
+    - pest_control
+    - it
+    - other
+
+  priority: [p1, p2, p3, p4, p5]
+
+  status: [new, assigned, in_progress, on_hold, completed, closed, cancelled]
+
+  work_type: [reactive, planned, inspection, project, other]
+
+  location_type: [site, building, floor, space, other]
+
+  event_type:
+    - created
+    - status_change
+    - queue_change
+    - priority_change
+    - assignment_change
+    - field_change
+    - customer_message
+    - agent_message
+    - internal_note
+    - system_message
+
+  actor_type: [human, automation, customer, system]
+
+  sla_clock: [business_hours, 24x7]

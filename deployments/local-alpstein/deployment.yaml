@@ -1,0 +1,103 @@
+# Deployment: one installation of the framework for one FM company.
+# Everything specific to this company lives here.
+
+deployment: local-alpstein
+display_name: Alpstein Facility Services AG (fictional demo)
+pack: fm
+
+# WHERE the data lives. The key becomes the raw schema: raw_zammad, raw_helpdesk.
+# The connector (Step 5) says WHAT to read; this says WHERE to read it.
+sources:
+  zammad:
+    connector: zammad
+    snapshot:
+      method: docker_exec
+      container: zammad-zammad-postgresql-1
+      database: zammad_production
+      user: zammad
+  helpdesk:
+    connector: servicedesk_agent
+    snapshot:
+      method: docker_exec
+      container: servicedesk-db
+      database: servicedesk
+      user: fm
+
+# Fills {zammad_user_logins} in the Zammad connector.
+# Matched by login, never by id: ids differ between installations.
+zammad_users:
+  system: "-"
+  service_agent: service.agent@example.com
+
+settings:
+  currency: CHF
+  timezone: Europe/Zurich
+  at_risk_threshold_min: "120"
+  technicians_internal_by_default: "true"
+
+# What this company's data CAN answer. If a capability is false, the agent
+# says "not available for this deployment" instead of guessing.
+capabilities:
+  has_event_history: true
+  has_first_response: true
+  has_completed_vs_closed: true
+  has_locations: true
+  has_assets: true
+  has_asset_link_on_work_orders: false
+  has_contracts: true
+  has_structured_contract_terms: true
+  has_time_entries: false
+  has_costs: false
+  has_ppm: false
+  has_automation_runs: true
+  has_floor_area: false
+
+priority_map:
+  urgency:              # help desk urgency (the true priority, 4 levels)
+    emergency: p1
+    high: p2
+    normal: p3
+    low: p4
+  zammad_priority:      # fallback when no urgency is known (only 3 levels)
+    "3 high": p2
+    "2 normal": p3
+    "1 low": p4
+
+# Mapped by Zammad state TYPE, not state name.
+status_map:
+  new: new
+  open: in_progress
+  pending reminder: on_hold
+  pending action: completed     # the state "pending close": work done, waiting to auto-close
+  closed: closed
+  merged: cancelled
+  removed: cancelled
+
+# Help desk fm_category -> pack category.
+# Deliberately incomplete: in Step 10 a test lists every unmapped value
+# from your real data, and you fill the rest in then.
+category_map:
+  pest_control: pest_control
+
+# Business hours per contract, from each contract's clause 1.2.
+contract_calendars:
+  AFS-2026-001: {subdivision: LU, clause_ref: "1.2"}    # canton of Lucerne
+  AFS-2026-002: {subdivision: ZG, clause_ref: "1.2"}    # canton of Zug
+  AFS-2026-003: {subdivision: BS, clause_ref: "1.2"}    # canton of Basel-Stadt
+
+# How to build the business-hours calendars (Step 9).
+calendars:
+  country: CH
+  timezone: Europe/Zurich
+  id_prefix: ch-
+  years: [2025, 2026, 2027]
+  business_hours:
+    mon: [["08:00", "17:00"]]
+    tue: [["08:00", "17:00"]]
+    wed: [["08:00", "17:00"]]
+    thu: [["08:00", "17:00"]]
+    fri: [["08:00", "17:00"]]
+    sat: []
+    sun: []
+  # Also build a calendar for every canton that has a building.
+  subdivisions_query: SELECT DISTINCT canton FROM raw_helpdesk.buildings
