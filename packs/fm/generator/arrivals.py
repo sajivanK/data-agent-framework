@@ -228,6 +228,10 @@ def generate_arrivals(cfg: dict, ref) -> list[Arrival]:
             month_weights = rates.month_weights(site, day.month)
             for _ in range(_poisson(rng, rates.daily(site, day))):
                 received_at, window = _arrival_time(rng, day, cfg)
+                # Zammad stores milliseconds. Drawn from its own stream, so the main
+                # stream (and every count above) stays the same.
+                received_at += timedelta(milliseconds=random.Random(
+                    f"{cfg['seed']}:ms:{site.code}:{received_at.isoformat()}").randrange(1000))
                 category = _pick(rng, month_weights)
                 urgency = _urgency(rng, cfg, category, day.month, window)
 

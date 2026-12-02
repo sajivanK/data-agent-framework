@@ -4,6 +4,7 @@
   python -m packs.fm.generator arrivals  --deployment local-alpstein
   python -m packs.fm.generator triage    --deployment local-alpstein
   python -m packs.fm.generator simulate  --deployment local-alpstein
+  python -m packs.fm.generator generate  --deployment local-alpstein
 """
 
 from __future__ import annotations
@@ -272,12 +273,37 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_generate(args: argparse.Namespace) -> int:
+    from packs.fm.generator.simulation import simulate
+    from packs.fm.generator.writers import write_snapshot
+
+    cfg = load_config(args.deployment)
+    ref = load_reference(REPO_ROOT / cfg["reference_snapshot"], args.deployment)
+    check_against_reference(cfg, ref)
+    sla = load_vendored_sla()
+    check_live_sla(cfg, ref, sla)
+    result = simulate(cfg, ref, sla)
+    out_dir = REPO_ROOT / cfg["output_dir"]
+    counts = write_snapshot(result, cfg, ref, args.deployment, out_dir)
+    print(f"Synthetic snapshot as of {result.snapshot_at.astimezone(LOCAL):%Y-%m-%d %H:%M} Swiss time "
+          f"written to {cfg['output_dir']}")
+    for table, n in counts.items():
+        print(f"  {table:<32}{n:>7} rows")
+    print("Reference tables copied from the real export. manifest.json is marked synthetic.")
+    print(f"Load it with: python -m core.cli load --deployment {args.deployment} "
+          f"--snapshot-dir {cfg['output_dir']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m packs.fm.generator")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("check", help="check config, vendored code and reference data")
     p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
     p.set_defaults(func=cmd_check)
+    p = sub.add_parser("generate", help="simulate and write the synthetic snapshot")
+    p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
+    p.set_defaults(func=cmd_generate)
     p = sub.add_parser("simulate", help="run the full simulation and print a summary")
     p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
     p.set_defaults(func=cmd_simulate)
