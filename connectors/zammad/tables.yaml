@@ -136,6 +136,12 @@ tables:
   histories:
     # Ticket history only. User and organization history (addresses, phone
     # numbers) never leaves Zammad.
+    #
+    # value_from and value_to are kept only for the attributes listed below
+    # (default deny). Everything else gets NULL, because those values can hold
+    # personal data: `owner` and `customer` hold people's names, `title` holds
+    # free text, and `notification` rows hold email addresses. The ids in
+    # id_from and id_to are kept, so a change can still be counted and linked.
     primary_key: [id]
     where: "history_object_id IN (SELECT id FROM history_objects WHERE name = 'Ticket')"
     columns:
@@ -147,7 +153,25 @@ tables:
       - {name: related_o_id, type: bigint}
       - {name: id_from, type: bigint}
       - {name: id_to, type: bigint}
-      - {name: value_from, type: text}
-      - {name: value_to, type: text}
+      - name: value_from
+        type: text
+        expr: >-
+          CASE WHEN history_attribute_id IN (SELECT id FROM history_attributes WHERE name IN (
+            'state', 'group', 'priority', 'tag',
+            'fm_category', 'fm_building', 'fm_unit', 'fm_sla_due', 'fm_agent_status',
+            'close_at', 'last_close_at', 'pending_time', 'first_response_at',
+            'last_contact_at', 'last_contact_customer_at', 'last_contact_agent_at',
+            'last_owner_update_at'))
+          THEN value_from END
+      - name: value_to
+        type: text
+        expr: >-
+          CASE WHEN history_attribute_id IN (SELECT id FROM history_attributes WHERE name IN (
+            'state', 'group', 'priority', 'tag',
+            'fm_category', 'fm_building', 'fm_unit', 'fm_sla_due', 'fm_agent_status',
+            'close_at', 'last_close_at', 'pending_time', 'first_response_at',
+            'last_contact_at', 'last_contact_customer_at', 'last_contact_agent_at',
+            'last_owner_update_at'))
+          THEN value_to END
       - {name: created_by_id, type: bigint}
       - {name: created_at, type: timestamp}

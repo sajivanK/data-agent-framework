@@ -191,6 +191,20 @@ sources:
                     to: source('zammad', 'ticket_article_types')
                     field: id
       - name: histories
+        data_tests:
+          - expression_is_true:
+              name: histories_values_carry_no_personal_data
+              description: >-
+                Privacy. Rows without an attribute (notifications, created) carry no
+                values, and no value looks like an email address. Failing rows are
+                NOT stored, because they would contain the leaked data.
+              config:
+                store_failures: false
+              arguments:
+                expression: >-
+                  (history_attribute_id is not null or (value_from is null and value_to is null))
+                  and coalesce(value_from, '') not like '%@%'
+                  and coalesce(value_to, '') not like '%@%'
         columns:
           - name: id
             data_tests: [unique, not_null]
