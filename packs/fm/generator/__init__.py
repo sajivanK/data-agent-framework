@@ -1,0 +1,1 @@
+"""Synthetic FM operations generator (M1)."""

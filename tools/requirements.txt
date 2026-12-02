@@ -7,3 +7,7 @@ pyyaml==6.0.4
 # Must match the version the help desk's sla.py uses, otherwise holiday
 # lists can differ and the SLA cross-check fails for the wrong reason.
 holidays==0.109
+
+# Time zone rules for zoneinfo (sla.py uses Europe/Zurich). Slim Python images
+# may ship without the OS time zone database; this package is the fallback.
+tzdata==2026.6

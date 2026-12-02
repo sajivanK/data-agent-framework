@@ -1,0 +1,1 @@
+"""Industry packs: the vocabulary, rules and tools for one industry."""
