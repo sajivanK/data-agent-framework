@@ -22,8 +22,9 @@ class GeneratorError(Exception):
 
 REQUIRED_KEYS = (
     "seed", "period", "reference_snapshot", "output_dir", "volume",
-    "weekday_weights", "arrival_hours", "category_weights", "seasonality",
-    "urgency_weights", "urgency_overrides", "intake", "agent", "handling",
+    "weekday_weights", "arrival_hours", "category_weights", "requires_asset",
+    "seasonality", "urgency_weights", "urgency_overrides", "urgency_night_factor",
+    "intake", "agent", "handling",
     "weak_spots", "zammad_behaviour", "targets",
 )
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -100,10 +101,17 @@ def _check_shape(cfg: dict) -> None:
         _weights(curve, f"seasonality.{name}")
 
     _weights(cfg["urgency_weights"], "urgency_weights")
-    for name, weights in cfg["urgency_overrides"].items():
+    for name, override in cfg["urgency_overrides"].items():
+        weights = {k: v for k, v in override.items() if k != "months"}
         _weights(weights, f"urgency_overrides.{name}")
         if set(weights) != set(cfg["urgency_weights"]):
             raise GeneratorError(f"urgency_overrides.{name} must use the same urgencies as urgency_weights")
+        months = override.get("months", list(range(1, 13)))
+        if not months or any(m not in range(1, 13) for m in months):
+            raise GeneratorError(f"urgency_overrides.{name}.months must be month numbers 1 to 12")
+    for key, value in cfg["urgency_night_factor"].items():
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise GeneratorError(f"urgency_night_factor.{key} must be a number above 0")
 
     for key in ("unknown_sender", "not_a_request", "duplicate"):
         _share(cfg["intake"][key], f"intake.{key}")
@@ -152,6 +160,8 @@ def check_against_reference(cfg: dict, ref) -> None:
     subset(cfg["seasonality"], categories | {"default"}, "seasonality")
     subset(cfg["handling"]["reopen_rate"], categories | {"default"}, "handling.reopen_rate")
     subset(cfg["urgency_overrides"], categories, "urgency_overrides")
+    subset(cfg["requires_asset"], categories, "requires_asset")
+    subset(cfg["urgency_night_factor"], urgencies, "urgency_night_factor")
     same(cfg["urgency_weights"], urgencies, "urgency_weights")
     same(cfg["handling"]["tier_speed"], tiers, "handling.tier_speed")
     subset(cfg["volume"]["requests_per_unit_per_year"], unit_types, "volume.requests_per_unit_per_year")

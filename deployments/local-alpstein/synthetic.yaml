@@ -37,7 +37,7 @@ weekday_weights: {mon: 1.35, tue: 1.15, wed: 1.0, thu: 1.0, fri: 0.95, sat: 0.55
 arrival_hours:
   business: {hours: [7, 18], share: 0.70}
   evening:  {hours: [18, 23], share: 0.24}
-  night:    {hours: [23, 7], share: 0.06}    # emergencies are 3x more likely at night
+  night:    {hours: [23, 7], share: 0.06}
 
 # ---------------------------------------------------------------------------
 # What kind of requests
@@ -58,6 +58,11 @@ category_weights:
   structural: 4
   pest_control: 3
 
+# Categories that need equipment. They are only generated in buildings that have
+# an asset of that category in helpdesk.assets (no lift, no lift requests).
+# ASSUMPTION: every building has heating, plumbing, wiring and doors.
+requires_asset: [elevator]
+
 # Monthly volume multiplier per category (1.0 = average month).
 # SOURCED: October is the busiest HVAC month (heating restarts), September the
 # quietest (Samsara, 65M service trips). Swiss apartments rarely have AC, so only
@@ -71,10 +76,14 @@ seasonality:
 # Urgency (help desk urgency_level). ASSUMPTION.
 urgency_weights: {emergency: 5, high: 20, normal: 55, low: 20}
 urgency_overrides:             # ASSUMPTION: some categories are more often urgent
-  heating:        {emergency: 8, high: 40, normal: 42, low: 10}   # in winter months only
+  heating:        {emergency: 8, high: 40, normal: 42, low: 10, months: [10, 11, 12, 1, 2, 3]}  # cold months only
   plumbing_water: {emergency: 10, high: 25, normal: 50, low: 15}  # leaks, flooding
   elevator:       {emergency: 15, high: 45, normal: 35, low: 5}   # person trapped
   structural:     {emergency: 8, high: 20, normal: 50, low: 22}
+
+# Urgency weights are multiplied by this for requests that arrive at night
+# (arrival_hours.night). ASSUMPTION: what gets reported at 3 a.m. is rarely routine.
+urgency_night_factor: {emergency: 3}
 
 # ---------------------------------------------------------------------------
 # Intake and the AI agent
