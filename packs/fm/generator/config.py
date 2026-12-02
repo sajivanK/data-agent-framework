@@ -24,7 +24,7 @@ REQUIRED_KEYS = (
     "seed", "period", "reference_snapshot", "output_dir", "volume",
     "weekday_weights", "arrival_hours", "category_weights", "requires_asset",
     "seasonality", "urgency_weights", "urgency_overrides", "urgency_night_factor",
-    "intake", "agent", "handling",
+    "intake", "agent", "technician_slots", "handling",
     "weak_spots", "zammad_behaviour", "targets",
 )
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -64,6 +64,14 @@ def _weights(mapping, where: str) -> None:
             raise GeneratorError(f"{where}.{key} must be a number >= 0, got {value!r}")
     if sum(mapping.values()) <= 0:
         raise GeneratorError(f"{where} must have at least one weight above 0")
+
+
+def _range(value, where: str) -> None:
+    ok = (isinstance(value, list) and len(value) == 2
+          and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+          and 0 <= value[0] <= value[1])
+    if not ok:
+        raise GeneratorError(f"{where} must be [low, high] with 0 <= low <= high, got {value!r}")
 
 
 def _sums_to_one(values, where: str) -> None:
@@ -113,12 +121,28 @@ def _check_shape(cfg: dict) -> None:
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             raise GeneratorError(f"urgency_night_factor.{key} must be a number above 0")
 
-    for key in ("unknown_sender", "not_a_request", "duplicate"):
+    for key in ("unknown_sender", "unit_unclear", "not_a_request", "duplicate"):
         _share(cfg["intake"][key], f"intake.{key}")
-    for key, value in cfg["agent"].items():
+    agent = cfg["agent"]
+    for key, value in agent.items():
         if key.endswith("_share"):
             _share(value, f"agent.{key}")
-    _sums_to_one([m["share"] for m in cfg["agent"]["models"].values()], "agent.models shares")
+    _range(agent["run_start_delay_seconds"], "agent.run_start_delay_seconds")
+    for key in ("confident", "low"):
+        _range(agent["confidence"][key], f"agent.confidence.{key}")
+        _share(agent["confidence"][key][1], f"agent.confidence.{key} upper end")
+    for model in ("small_model", "large_model"):
+        for key, value in agent[model].items():
+            if key != "name":
+                _range(value, f"agent.{model}.{key}")
+    _range(cfg["zammad_behaviour"]["article_offset_ms"], "zammad_behaviour.article_offset_ms")
+
+    grid = cfg["technician_slots"]
+    if not grid["hours_local"] or any(h not in range(24) for h in grid["hours_local"]):
+        raise GeneratorError("technician_slots.hours_local must be hours 0 to 23")
+    for key in ("weekdays_only", "skip_public_holidays"):
+        if not isinstance(grid[key], bool):
+            raise GeneratorError(f"technician_slots.{key} must be true or false")
 
     handling = cfg["handling"]
     _share(handling["on_hold_share"], "handling.on_hold_share")
