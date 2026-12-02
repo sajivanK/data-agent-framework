@@ -1,13 +1,20 @@
 # Service Desk Agent connector (the help desk's own Postgres database).
 #
+# Enums are exported as text, so the raw layer never depends on the source's
+# enum types. Allowed values are exported separately in `enum_values`.
+#
+# Personal data rules for the operational tables:
+# - leave a column out when analytics doesn't need it (reviewer names, actions)
+# - keep a fact, drop the content (has_error instead of the error text)
+# - take only safe fields out of JSON (urgency, category, confidence)
+# - tool arguments and results only for an allowlist of tools
+#
 # Not exported on purpose:
 # - unit_contacts: links occupants to units (personal data)
 # - document_chunks: contract text, used by the knowledge server, not analytics
-# - agent_runs, extractions, tool_calls, approvals, technician_slots:
-#   operational data, generated synthetically in M1 and read live in M7
 
 connector: servicedesk_agent
-tested_versions: ["migrations 1-6 (2026-11)"]
+tested_versions: ["migrations 1-6 (2026-12)"]
 
 tables:
   client_orgs:
@@ -122,3 +129,91 @@ tables:
       - {name: enum_name, type: text}
       - {name: sort_order, type: real}
       - {name: value, type: text}
+
+  # ---- Operational tables (generated in M1, read live in M7) ----
+
+  agent_runs:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: zammad_ticket_id, type: bigint}
+      - {name: zammad_article_id, type: bigint}
+      - {name: role_card_version, type: text}
+      - {name: status, type: text, expr: "status::text"}
+      - {name: decision, type: text, expr: "decision::text"}
+      - {name: reasons, type: "text[]"}
+      # The error text can quote the message. We only need to know there was one.
+      - {name: has_error, type: boolean, expr: "error IS NOT NULL"}
+      - {name: started_at, type: timestamptz}
+      - {name: finished_at, type: timestamptz}
+
+  extractions:
+    # The model's output also contains a summary and evidence quotes from the
+    # message. Only the classification fields leave the database.
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: run_id, type: bigint}
+      - {name: attempt, type: integer}
+      - {name: source, type: text}
+      - {name: model, type: text}
+      - {name: model_category, type: text, expr: "output->>'category'"}
+      - {name: model_urgency, type: text, expr: "output->>'urgency'"}
+      - {name: is_service_request, type: boolean, expr: "(output->>'is_service_request')::boolean"}
+      - {name: confidence, type: numeric, expr: "(output->>'confidence')::numeric"}
+      - {name: validation_error_count, type: integer, expr: "jsonb_array_length(validation_errors)"}
+      - {name: prompt_tokens, type: integer}
+      - {name: completion_tokens, type: integer}
+      - {name: cost_microusd, type: integer}
+      - {name: latency_ms, type: integer}
+      - {name: created_at, type: timestamptz}
+
+  tool_calls:
+    # Arguments and results only for tools whose inputs hold no personal data.
+    # identify_sender (email address), get_ticket (ticket content) and
+    # add_internal_note (note text) are exported as NULL.
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: run_id, type: bigint}
+      - {name: server, type: text}
+      - {name: tool, type: text}
+      - name: arguments
+        type: jsonb
+        expr: >-
+          CASE WHEN tool IN ('check_coverage', 'compute_sla_deadline', 'find_technician',
+                             'hold_slot', 'release_slot', 'set_triage_fields',
+                             'move_to_group', 'add_tags')
+               THEN arguments END
+      - name: result
+        type: jsonb
+        expr: >-
+          CASE WHEN tool IN ('check_coverage', 'compute_sla_deadline', 'find_technician',
+                             'hold_slot', 'release_slot', 'set_triage_fields',
+                             'move_to_group', 'add_tags')
+               THEN result END
+      - {name: allowed, type: boolean}
+      - {name: denied_reason, type: text}
+      - {name: latency_ms, type: integer}
+      - {name: created_at, type: timestamptz}
+
+  approvals:
+    # No reviewer name, no proposed or final actions (they can contain message text).
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: run_id, type: bigint}
+      - {name: reason, type: text}
+      - {name: status, type: text, expr: "status::text"}
+      - {name: decided_at, type: timestamptz}
+      - {name: created_at, type: timestamptz}
+
+  technician_slots:
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: technician_id, type: bigint}
+      - {name: starts_at, type: timestamptz}
+      - {name: ends_at, type: timestamptz}
+      - {name: status, type: text, expr: "status::text"}
+      - {name: held_for_run_id, type: bigint}

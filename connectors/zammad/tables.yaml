@@ -88,3 +88,66 @@ tables:
     columns:
       - {name: id, type: bigint}
       - {name: name, type: text}
+
+  # ---- Operational tables (generated in M1, read live in M7) ----
+
+  tickets:
+    # No escalation or *_in_min columns: Zammad SLAs are not used (SPEC 7.4).
+    # title is kept for now; whether it reaches the canonical model is decided in M2,
+    # because occupants sometimes type names into it.
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: number, type: text}
+      - {name: title, type: text}
+      - {name: group_id, type: bigint}
+      - {name: priority_id, type: bigint}
+      - {name: state_id, type: bigint}
+      - {name: organization_id, type: bigint}
+      - {name: owner_id, type: bigint}
+      - {name: customer_id, type: bigint}
+      - {name: first_response_at, type: timestamp}
+      - {name: close_at, type: timestamp}
+      - {name: last_close_at, type: timestamp}
+      - {name: pending_time, type: timestamp}
+      - {name: fm_category, type: text}
+      - {name: fm_building, type: text}
+      - {name: fm_unit, type: text}
+      - {name: fm_sla_due, type: timestamp}
+      - {name: fm_agent_status, type: text}
+      - {name: created_by_id, type: bigint}
+      - {name: updated_by_id, type: bigint}
+      - {name: created_at, type: timestamp}
+      - {name: updated_at, type: timestamp}
+
+  ticket_articles:
+    # Who wrote what kind of message, and when. Never the content:
+    # no subject, body, from, to, cc or message ids.
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: ticket_id, type: bigint}
+      - {name: type_id, type: bigint}
+      - {name: sender_id, type: bigint}
+      - {name: internal, type: boolean}
+      - {name: created_by_id, type: bigint}
+      - {name: created_at, type: timestamp}
+
+  histories:
+    # Ticket history only. User and organization history (addresses, phone
+    # numbers) never leaves Zammad.
+    primary_key: [id]
+    where: "history_object_id IN (SELECT id FROM history_objects WHERE name = 'Ticket')"
+    columns:
+      - {name: id, type: bigint}
+      - {name: history_type_id, type: bigint}
+      - {name: history_object_id, type: bigint}
+      - {name: history_attribute_id, type: bigint}
+      - {name: o_id, type: bigint}
+      - {name: related_o_id, type: bigint}
+      - {name: id_from, type: bigint}
+      - {name: id_to, type: bigint}
+      - {name: value_from, type: text}
+      - {name: value_to, type: text}
+      - {name: created_by_id, type: bigint}
+      - {name: created_at, type: timestamp}
