@@ -36,9 +36,18 @@ class Slot:
     held_for_run: int | None = None
 
 
+@dataclass(frozen=True)
+class SlotAction:
+    at: datetime
+    slot_id: int
+    action: str                  # hold, book (a human books a free slot), confirm (held -> booked), release
+    run_no: int
+
+
 @dataclass
 class SlotBook:
     slots: list[Slot]
+    log: list[SlotAction] = field(default_factory=list)
     _by_skill: dict[tuple[str, str], list[Slot]] = field(default_factory=dict)
     _starts: dict[tuple[str, str], list[datetime]] = field(default_factory=dict)
 
@@ -61,13 +70,36 @@ class SlotBook:
                     break
         return found
 
+    def get(self, slot_id: int) -> Slot:
+        return self.slots[slot_id - 1]          # ids are 1, 2, 3 ... in list order
+
     def skilled(self, region: str, category: str) -> bool:
         return (region, category) in self._by_skill
 
-    def hold(self, slot: Slot, run_no: int) -> None:
-        if slot.status != "free":
-            raise GeneratorError(f"slot {slot.id} is {slot.status}, cannot hold it")
-        slot.status, slot.held_for_run = "held", run_no
+    def _change(self, slot: Slot, at: datetime, action: str, run_no: int,
+                expect: str, status: str, held_for: int | None) -> None:
+        if slot.status != expect:
+            raise GeneratorError(f"slot {slot.id} is {slot.status}, cannot {action} it")
+        slot.status, slot.held_for_run = status, held_for
+        self.log.append(SlotAction(at, slot.id, action, run_no))
+
+    def hold(self, slot: Slot, run_no: int, at: datetime) -> None:
+        """The agent holds a free slot (hold_slot)."""
+        self._change(slot, at, "hold", run_no, "free", "held", run_no)
+
+    def confirm(self, slot: Slot, run_no: int, at: datetime) -> None:
+        """A dispatcher confirms the slot the agent held. SIMULATED (no tool in the help desk)."""
+        self._change(slot, at, "confirm", run_no, "held", "booked", run_no)
+
+    def book(self, slot: Slot, run_no: int, at: datetime) -> None:
+        """A dispatcher books a free slot directly. SIMULATED (no tool in the help desk)."""
+        self._change(slot, at, "book", run_no, "free", "booked", run_no)
+
+    def release(self, slot: Slot, run_no: int, at: datetime) -> None:
+        """Give a held slot back (release_slot: only the run that holds it)."""
+        if slot.held_for_run != run_no:
+            raise GeneratorError(f"run {run_no} cannot release slot {slot.id}, run {slot.held_for_run} holds it")
+        self._change(slot, at, "release", run_no, "held", "free", None)
 
 
 def build_slot_book(cfg: dict, ref) -> SlotBook:

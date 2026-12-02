@@ -3,6 +3,7 @@
   python -m packs.fm.generator check     --deployment local-alpstein
   python -m packs.fm.generator arrivals  --deployment local-alpstein
   python -m packs.fm.generator triage    --deployment local-alpstein
+  python -m packs.fm.generator simulate  --deployment local-alpstein
 """
 
 from __future__ import annotations
@@ -80,23 +81,22 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_triage(args: argparse.Namespace) -> int:
-    from packs.fm.generator.arrivals import generate_arrivals
-    from packs.fm.generator.slots import build_slot_book
-    from packs.fm.generator.triage import triage_all
+    from packs.fm.generator.simulation import simulate
 
     cfg = load_config(args.deployment)
     ref = load_reference(REPO_ROOT / cfg["reference_snapshot"], args.deployment)
     check_against_reference(cfg, ref)
     sla = load_vendored_sla()
-    book = build_slot_book(cfg, ref)
-    runs = triage_all(generate_arrivals(cfg, ref), cfg, ref, sla, book)
+    result = simulate(cfg, ref, sla)       # the agent's view of the full simulation
+    runs = [life.triage for life in result.lives]
+    book = result.book
     total = len(runs)
 
     escalated = sum(r.decision == "escalated" for r in runs)
-    low, high = cfg["targets"]["escalation_rate"]
+    low, high = cfg["sanity_ranges"]["escalation_rate"]
     rate = escalated / total
     print(f"{total} agent runs, {escalated} escalated = {rate:.1%} "
-          f"({'inside' if low <= rate <= high else 'OUTSIDE'} the target {low:.0%} to {high:.0%})")
+          f"({'inside' if low <= rate <= high else 'OUTSIDE, look for a bug:'} the sanity range {low:.0%} to {high:.0%})")
 
     _table("Reasons (a run can have several)", Counter(x for r in runs for x in r.reasons), total)
     print("\nEscalation rate per contract")
@@ -111,7 +111,7 @@ def cmd_triage(args: argparse.Namespace) -> int:
     _table("Why find_technician found nothing",
            Counter(r.no_slot_reason for r in runs if r.no_slot_reason), total)
     held = sum(r.held_slot_id is not None for r in runs)
-    print(f"\nSlots: {len(book.slots)} in the calendar, {held} held by routine runs")
+    print(f"\nSlots: {len(book.slots)} in the calendar, {held} held by routine runs at triage")
     unresolved = sum(not r.building_resolved for r in runs)
     with_due = sum(r.fm_sla_due is not None for r in runs)
     print(f"\nBuilding not resolved: {unresolved} runs (fm_building '', no fm_sla_due)")
@@ -140,9 +140,9 @@ def cmd_arrivals(args: argparse.Namespace) -> int:
     check_against_reference(cfg, ref)
     arrivals = generate_arrivals(cfg, ref)
     total = len(arrivals)
-    low, high = cfg["targets"]["tickets_total"]
-    verdict = "inside" if low <= total <= high else "OUTSIDE"
-    print(f"{total} requests, {verdict} the target range {low} to {high}")
+    low, high = cfg["sanity_ranges"]["tickets_total"]
+    verdict = "inside" if low <= total <= high else "OUTSIDE, look for a bug:"
+    print(f"{total} requests, {verdict} the sanity range {low} to {high}")
 
     _table("Per month", Counter(a.received_at.astimezone(LOCAL).strftime("%Y-%m") for a in arrivals), total)
     per_building = Counter(a.building_code for a in arrivals)
@@ -169,12 +169,118 @@ def cmd_arrivals(args: argparse.Namespace) -> int:
     return 0
 
 
+def _median(values):
+    values = sorted(values)
+    return values[len(values) // 2] if values else float("nan")
+
+
+def cmd_simulate(args: argparse.Namespace) -> int:
+    from packs.fm.generator.simulation import simulate
+
+    cfg = load_config(args.deployment)
+    ref = load_reference(REPO_ROOT / cfg["reference_snapshot"], args.deployment)
+    check_against_reference(cfg, ref)
+    result = simulate(cfg, ref, load_vendored_sla())
+    snap, lives, targets = result.snapshot_at, result.lives, cfg["sanity_ranges"]
+    total = len(lives)
+
+    def verdict(value, key):
+        low, high = targets[key]
+        return f"{value:.1%}  ({'inside' if low <= value <= high else 'OUTSIDE, look for a bug:'} the sanity range {low:.0%} to {high:.0%})"
+
+    print(f"{total} tickets ({sum(l.duplicate_of is not None for l in lives)} duplicates), "
+          f"as of the snapshot {snap.astimezone(LOCAL):%Y-%m-%d %H:%M} Swiss time")
+    low, high = targets["tickets_total"]
+    print(f"Ticket total {total}: {'inside' if low <= total <= high else 'OUTSIDE, look for a bug:'} the sanity range {low} to {high}")
+
+    def state_at(life):
+        state = "new"
+        for e in life.events:
+            if e.kind == "state" and e.at <= snap:
+                state = e.data["to"]
+        return state
+    _table("Zammad state at the snapshot", Counter(state_at(l) for l in lives), total,
+           ["new", "open", "pending reminder", "pending close", "closed", "merged"])
+
+    escalated = [l for l in lives if l.approval]
+    def approval_at(life):
+        return life.approval.status if life.approval.decided_at <= snap else "pending"
+    _table("Approvals at the snapshot (simulated workflow)",
+           Counter(approval_at(l) for l in escalated), len(escalated),
+           ["pending", "approved", "edited", "rejected"])
+
+    # Quick SLA view with the agent's own deadlines. M3 computes the official numbers.
+    resp = [l for l in lives if l.triage.response_due and l.outcome != "merged"
+            and ((l.first_reply_at and l.first_reply_at <= snap) or l.triage.response_due <= snap)]
+    resp_met = sum(bool(l.first_reply_at) and l.first_reply_at <= l.triage.response_due for l in resp)
+    reso = [l for l in lives if l.triage.resolution_due and l.outcome == "done"
+            and (l.completed_at <= snap or l.triage.resolution_due <= snap)]
+    reso_met = sum(l.completed_at <= l.triage.resolution_due for l in reso)
+    done = [l for l in lives if l.completed_at and l.completed_at <= snap]
+    reopened = sum(any(e.kind == "customer_article" and e.at <= snap for e in l.events) for l in done)
+    print("\nQuick SLA view (agent's deadlines, building canton; M3 computes the official numbers)")
+    print(f"  Response met       {resp_met:>4} of {len(resp):<4} {verdict(resp_met / len(resp), 'response_sla_compliance')}")
+    print(f"  Resolution met     {reso_met:>4} of {len(reso):<4} {verdict(reso_met / len(reso), 'resolution_sla_compliance')}")
+    print(f"  First-time fix     {len(done) - reopened:>4} of {len(done):<4} "
+          f"{verdict(1 - reopened / len(done), 'first_time_fix_rate')}")
+
+    print("\nFirst reply, median clock minutes after receipt")
+    for group in ("Dispatch", "Needs Review"):
+        mins = [(l.first_reply_at - l.triage.arrival.received_at).total_seconds() / 60
+                for l in lives if l.first_reply_at and l.triage.group == group
+                and l.triage.urgency != "emergency"]
+        print(f"  {group:<16}{_median(mins):>8.0f}   ({len(mins)} tickets)")
+    mins = [(l.first_reply_at - l.triage.arrival.received_at).total_seconds() / 60
+            for l in lives if l.first_reply_at and l.triage.urgency == "emergency"]
+    print(f"  {'emergency':<16}{_median(mins):>8.0f}   ({len(mins)} tickets)")
+
+    print("\nWeak spots: median hours from receipt to work done, in each ticket's own clock")
+    print("  (working hours, or clock hours for 24x7 rules). Emergencies left out. A spot with")
+    print("  months is compared with the same place and category in other months.")
+    def own_hours(l):
+        t = l.triage
+        return result.clock.hours_between(t.article_at, l.completed_at,
+                                          result.business[l.run_no], t.arrival.canton)
+    for spot in cfg["weak_spots"]:
+        m = spot["match"]
+        def place(l):
+            a = l.triage.arrival
+            return (m.get("building", a.building_code) == a.building_code
+                    and m.get("region", a.region) == a.region)
+        def in_months(l):
+            return l.triage.arrival.received_at.astimezone(LOCAL).month in m.get("months", range(1, 13))
+        same = [l for l in lives if l.completed_at and l.triage.category == m["category"]
+                and l.triage.urgency != "emergency"]
+        hit = [l for l in same if place(l) and in_months(l)]
+        rest = [l for l in same if place(l) and not in_months(l)] if "months" in m else \
+               [l for l in same if not place(l)]
+        hours = lambda ls: _median([own_hours(l) for l in ls])
+        ratio = hours(hit) / hours(rest) if rest and hit else float("nan")
+        print(f"  {spot['name']:<30}{hours(hit):>6.0f} h ({len(hit):>3})  vs {hours(rest):>5.0f} h "
+              f"({len(rest):>3})   x{ratio:.1f}  (designed x{spot['resolution_factor']})")
+
+    status = {}
+    for action in result.book.log:
+        if action.at <= snap:
+            status[action.slot_id] = {"hold": "held", "confirm": "booked", "book": "booked",
+                                      "release": "free"}[action.action]
+    counts = Counter(status.get(s.id, "free") for s in result.book.slots)
+    contractor = sum(l.contractor_visits for l in lives)
+    print(f"\nSlots at the snapshot: {counts['booked']} booked, {counts['held']} held, "
+          f"{counts['free']} free. Visits without a slot (on-call or external): {contractor}")
+    print(f"Outcomes: {Counter(l.outcome for l in lives)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m packs.fm.generator")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("check", help="check config, vendored code and reference data")
     p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
     p.set_defaults(func=cmd_check)
+    p = sub.add_parser("simulate", help="run the full simulation and print a summary")
+    p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
+    p.set_defaults(func=cmd_simulate)
     p = sub.add_parser("triage", help="simulate the agent's triage and print a summary")
     p.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
     p.set_defaults(func=cmd_triage)

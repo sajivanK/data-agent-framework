@@ -263,7 +263,7 @@ def triage_one(arrival: Arrival, run_no: int, cfg: dict, look: Lookups, sla, boo
     held_slot_id = None
     if not escalated:
         call("hold_slot")
-        book.hold(candidates[0], run_no)       # routine always has a candidate
+        book.hold(candidates[0], run_no, clock)   # routine always has a candidate
         held_slot_id = candidates[0].id
     if "cost_risk" in reasons:
         call("get_clause")                     # the cost limit clause (4.1) is quoted

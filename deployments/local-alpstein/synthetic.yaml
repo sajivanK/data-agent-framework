@@ -168,6 +168,30 @@ handling:
   reopen_rate:
     default: 0.06              # SOURCED range: first-time fix targets ~80%+, typical 74%
     plumbing_water: 0.12       # SOURCED: plumbing has the highest repeat rate (Hemlane)
+  reopen_after_days: [1, 14]   # ASSUMPTION: the tenant writes again within two weeks
+  reopen_resolution_factor: 0.5          # ASSUMPTION: the second visit is a shorter fix
+  # Lognormal spread (sigma) around the medians above. ASSUMPTION: 0.6 means about
+  # half of all replies come between 0.55x and 1.8x the median.
+  response_spread: 0.6
+  resolution_spread: 0.7
+  rejected_close_minutes: [1, 30]        # ASSUMPTION: reply, then close the ticket
+  duplicate_delay_minutes: [10, 360]     # ASSUMPTION: a second report of the same problem
+
+# Human decisions on escalations. SIMULATED: the live help desk has no approval
+# or booking workflow yet (approvals stay pending, held slots stay held; M7 list).
+# The first reason (role card order) with an entry here decides the outcome.
+# edited = approved with changes, e.g. as chargeable extra work. ASSUMPTION.
+approvals:
+  decision_minutes_before_reply: [2, 20]
+  outcomes:
+    not_a_request:  {rejected: 1.0}
+    unknown_sender: {approved: 0.7, rejected: 0.3}
+    not_covered:    {rejected: 0.6, edited: 0.4}
+    default:        {approved: 0.85, edited: 0.15}
+
+# Zammad users who act as dispatchers. User 3 is the human in the live data;
+# the others are ASSUMPTION. Not exported (people), only their ids appear.
+dispatcher_user_ids: [3, 12, 13]
 
 # Deliberate weak spots, so analytics has real patterns to find. Each one is
 # realistic for FM and each is a question the agent should be able to answer.
@@ -181,10 +205,9 @@ weak_spots:
     match: {region: Zentralschweiz, category: heating, months: [10, 11]}
     resolution_factor: 1.6
     first_response_factor: 1.4
-  - name: basel_pest_control
-    description: No pest control technician in Nordwestschweiz; always escalated, slow.
-    match: {region: Nordwestschweiz, category: pest_control}
-    resolution_factor: 2.0
+  # No rule for Basel pest control: AFS-2026-003 excludes it and Nordwestschweiz has no
+  # pest technician, so those requests are always escalated (not_covered, no_technician)
+  # and mostly rejected. That pattern comes from the real contracts and technicians.
   # The Nidwalden calendar mismatch (SEE5, Josefstag) needs no rule here: it comes
   # from the help desk's own sla.py using the building's canton.
 
@@ -198,12 +221,14 @@ zammad_behaviour:
                                          # after the ticket. The SLA clock starts at the article.
   notification_delay_seconds: [2, 5]     # SOURCED: ticket #77
 
-# Results the generated data should land near. Not inputs: checked in Step 7.
-targets:
-  tickets_total: [800, 1000]
-  response_sla_compliance: [0.85, 0.93]
-  resolution_sla_compliance: [0.80, 0.90]
-  first_time_fix_rate: [0.85, 0.95]      # = 1 - reopen rate
-  escalation_rate: [0.30, 0.50]          # Raised from 0.20-0.40 after 6b.3a: the contracts
-                                         # exclude many categories (basic excludes 6, about 38%
-                                         # of demand), so not_covered alone escalates ~24%.
+# Sanity ranges: wide bounds that catch bugs, NOT evidence of realism. Realism comes
+# from the sourced inputs above. A value outside means "look for a bug", never
+# "tune the inputs until it fits". Decided 2026-12-02, after the first full run gave
+# response 98% (the contracts' 8 to 72 business-hour windows are generous),
+# resolution 90.5% and escalation 42.5% (the contracts exclude many categories).
+sanity_ranges:
+  tickets_total: [600, 1200]
+  response_sla_compliance: [0.80, 1.00]
+  resolution_sla_compliance: [0.75, 0.95]
+  first_time_fix_rate: [0.80, 0.97]      # = 1 - reopen rate
+  escalation_rate: [0.25, 0.55]

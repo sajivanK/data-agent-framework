@@ -559,7 +559,7 @@ Agreed 2026-12-01: response = first public agent article (7.6).
 
 The live Zammad holds 9 tickets, all `new`. Analytics needs months of history.
 
-Approach: a **Zammad-shaped synthetic source**. A generator writes tables with exactly Zammad's columns (`tickets`, `ticket_articles`, `histories` and lookups) and the help desk's shapes (`agent_runs`, `extractions`, `tool_calls`, `technician_slots`) into `raw_zammad_synth` and `raw_helpdesk_synth`, with backdated timestamps. The same mappings run on them unchanged. This tests the real mapping without writing into the live Zammad database, which would bypass Zammad's own logic.
+Approach: a **Zammad-shaped synthetic source**. A generator writes tables with exactly Zammad's columns (`tickets`, `ticket_articles`, `histories` and lookups) and the help desk's shapes (`agent_runs`, `extractions`, `tool_calls`, `technician_slots`) as a snapshot (`deployments/<name>/snapshot-synthetic/`, manifest marked `"synthetic": true`), with backdated timestamps. The normal loader loads it into `raw_zammad` and `raw_helpdesk` with `--snapshot-dir`, so the same mappings run on it unchanged. This tests the real mapping without writing into the live Zammad database, which would bypass Zammad's own logic.
 
 Realism rules for the generator:
 - clients, buildings, units, contracts, SLA rules and technicians come from the real help desk seed, so cross-source joins are real
@@ -588,6 +588,19 @@ Ticket row after the sequence: `close_at` = first close, `last_close_at` = lates
 
 The generator uses distinct users for scripted creation, customers, human dispatchers, the service agent and the system user, so actor typing is clean in synthetic data.
 
+### Simulated parts (the live help desk does not record these yet)
+
+The agent's behaviour is copied from the live system (`packs/fm/generator/agent_facts.py`, every fact with its source). The human side is **simulated** from the rates in `synthetic.yaml`, because the live help desk has no workflow for it (decided 2026-12-02):
+
+| Simulated | Live today | M7 |
+|---|---|---|
+| Approvals decided: `approved`, `edited`, `rejected` with `decided_at` | inserted as `pending`, never decided | build an approval workflow |
+| Held slots confirmed (`held` to `booked`); free slots booked by a dispatcher; slots released when unused | held slots stay held; no booking tool | build confirm and book tools |
+| Emergencies handled by an on-call technician, and work without a free slot by an external firm (no slot) | not recorded | decide how to record them |
+| Dispatcher replies, state changes, merges, reopens | done by hand in Zammad | real data replaces it |
+
+Everything after the snapshot time (midnight after the period ends, Swiss time) is cut, so the snapshot has open tickets, pending approvals and future slots, like a real export.
+
 The live Zammad remains the end-to-end demo: new tickets flow through the real agent and appear in analytics after the next load.
 
 ## 13. Phase 1 milestones
@@ -597,7 +610,7 @@ Development runs on the synthetic source first. The live Zammad and help desk ar
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Repo scaffold, analytics Postgres, dbt, static snapshot of help desk seed data (clients, buildings, units, contracts, SLA rules, technicians) | `docker compose up` gives an analytics DB with the seed loaded |
-| M1 | Synthetic Zammad-shaped generator | at least 2,000 tickets over 6 months, realistic paths and breaches |
+| M1 | Synthetic Zammad-shaped generator | about 900 requests over 11 months (2026-01-01 to 2026-11-30), realistic paths and breaches, all source tests pass on the synthetic snapshot |
 | M2 | Mappings in dbt + structural and cross-source tests | all phase 1 tables populated, tests pass |
 | M3 | SLA engine + SLA cross-check | our targets match `fm_sla_due` from `sla.py` |
 | M4 | Verification engine v0 + trust receipts | every answer shows freshness, tests passed, metric version |

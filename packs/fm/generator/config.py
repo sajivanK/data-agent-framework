@@ -24,8 +24,8 @@ REQUIRED_KEYS = (
     "seed", "period", "reference_snapshot", "output_dir", "volume",
     "weekday_weights", "arrival_hours", "category_weights", "requires_asset",
     "seasonality", "urgency_weights", "urgency_overrides", "urgency_night_factor",
-    "intake", "agent", "technician_slots", "handling",
-    "weak_spots", "zammad_behaviour", "targets",
+    "intake", "agent", "technician_slots", "handling", "approvals", "dispatcher_user_ids",
+    "weak_spots", "zammad_behaviour", "sanity_ranges",
 )
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun",
@@ -148,6 +148,24 @@ def _check_shape(cfg: dict) -> None:
     _share(handling["on_hold_share"], "handling.on_hold_share")
     for key, value in handling["reopen_rate"].items():
         _share(value, f"handling.reopen_rate.{key}")
+    for key in ("auto_close_delay_minutes", "reopen_after_days",
+                "rejected_close_minutes", "duplicate_delay_minutes"):
+        _range(handling[key], f"handling.{key}")
+    for key in ("response_spread", "resolution_spread", "reopen_resolution_factor"):
+        if not isinstance(handling[key], (int, float)) or handling[key] <= 0:
+            raise GeneratorError(f"handling.{key} must be a number above 0")
+
+    _range(cfg["approvals"]["decision_minutes_before_reply"], "approvals.decision_minutes_before_reply")
+    if "default" not in cfg["approvals"]["outcomes"]:
+        raise GeneratorError("approvals.outcomes needs a default")
+    for key, outcome in cfg["approvals"]["outcomes"].items():
+        if set(outcome) - {"approved", "edited", "rejected"}:
+            raise GeneratorError(f"approvals.outcomes.{key}: only approved, edited, rejected")
+        _sums_to_one(outcome.values(), f"approvals.outcomes.{key}")
+
+    ids = cfg["dispatcher_user_ids"]
+    if not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise GeneratorError("dispatcher_user_ids must be a list of whole numbers")
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +209,12 @@ def check_against_reference(cfg: dict, ref) -> None:
     subset(cfg["volume"]["requests_per_unit_per_year"], unit_types, "volume.requests_per_unit_per_year")
     subset(set(cfg["handling"]["first_response_median_min"]) - {"emergency"}, groups,
            "handling.first_response_median_min (Zammad groups)")
+
+    from packs.fm.generator.agent_facts import REASON_ORDER
+    subset(set(cfg["approvals"]["outcomes"]) - {"default"}, set(REASON_ORDER), "approvals.outcomes")
+    if set(ref.enum("approval_status")) != {"pending", "approved", "edited", "rejected"}:
+        raise GeneratorError(f"approval_status values changed in the help desk: "
+                             f"{ref.enum('approval_status')}. Update the generator first")
 
     for spot in cfg["weak_spots"]:
         match, name = spot["match"], spot["name"]
