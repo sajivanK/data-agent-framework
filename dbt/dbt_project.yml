@@ -9,9 +9,14 @@ test-paths: ["tests"]
 target-path: target
 clean-targets: [target, logs]
 
-# canonical: the FM model (packs/fm/SPEC.md section 5), tables the agent reads.
+# Layers. staging: views that clean raw data (names instead of ids, '' to NULL,
+# UTC timestamptz). canonical: the FM model (packs/fm/SPEC.md section 5), tables
+# the agent reads.
 models:
   data_agent_framework:
+    staging:
+      +schema: staging
+      +materialized: view
     canonical:
       +schema: canonical
       +materialized: table

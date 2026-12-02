@@ -382,7 +382,7 @@ Note: Zammad marks `pending reminder` and `pending close` with `ignore_escalatio
 | title | derived from category and location. `tickets.title` is not exported (M2 decision) |
 | client_id | `organization_id` through `client_orgs.zammad_org_id` |
 | location_id | unit matched by `fm_building` + `fm_unit`; else building matched by `fm_building`; else null and counted by a test |
-| contract_id | contract of the client with `valid_from <= created_at::date` and (`valid_to` null or `> created_at::date`) |
+| contract_id | contract of the client with `valid_from <= created day` and (`valid_to` null or `valid_to >= created day`), the day in Swiss time. `valid_to` is the last day of the contract, so it is inclusive (changed in M2 from `>`) |
 | asset_id | null (tickets have no asset link yet) |
 | work_type | `reactive` for all Zammad tickets |
 | category / source_category | `fm_category` mapped / raw |
@@ -390,11 +390,11 @@ Note: Zammad marks `pending reminder` and `pending close` with `ignore_escalatio
 | source_priority | priority name, e.g. `3 high` |
 | status | from state type name (table below) |
 | queue | `groups.name` |
-| assigned_technician_id | technician of the slot held for this ticket's agent run |
+| assigned_technician_id | technician of the latest slot held or booked for this ticket's agent run (a reopen can add a second visit) |
 | sla_policy_id | `contract_id` + canonical priority |
 | created_at | `created_at AT TIME ZONE 'UTC'` |
 | first_response_at | earliest `ticket_articles.created_at` with sender `Agent` and `internal = false`, any article type (section 7.6). Zammad's own `first_response_at` is not used: it ignores public notes |
-| scheduled_start_at | `starts_at` of the held slot |
+| scheduled_start_at | `starts_at` of the first slot held or booked for the run |
 | completed_at | first status event into canonical `completed` or `closed` after the last reopen; null if the current status is active |
 | closed_at | `last_close_at` if the current status is `closed`, else null. `close_at` is the first close only and is never cleared, so it is not used |
 | cancelled_at | time of the merge event |
@@ -567,6 +567,9 @@ Agreed 2026-12-02 (M2):
 - **Contract status** `suspended` added to the canonical list.
 - **Coarse canonical categories**: several help desk categories map to one canonical category (heating and ventilation to `hvac`, doors_locks and structural to `building_fabric`, appliances and other to `other`). Contracts AFS-2026-001 and 002 include doors_locks but exclude structural, and 001 includes appliances but excludes other. So "is building fabric covered?" has no single answer. Coverage answers must use `source_category`; the warning test `contract_scope_conflicts` lists every such case. Technicians keep `source_trades` for the same reason.
 - **SLA definitions** (clause 5.0) and `pause_on_hold` live in deployment settings, not in SQL.
+- **Priority source**: the urgency the agent passed to `compute_sla_deadline`, or to `set_triage_fields` when the building was not resolved (no SLA call). Both are allowlisted tool arguments.
+- **Contract validity** is inclusive of `valid_to`, in Swiss time.
+- **Automation cost** is the sum of extraction costs in USD. It understates retries, because the help desk logs a failed model call without cost (M7 list).
 
 ## 12. Demo data (M1)
 
