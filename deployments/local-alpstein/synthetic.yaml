@@ -1,0 +1,171 @@
+# Synthetic operations for deployment local-alpstein (M1).
+#
+# The generator reads the real reference data (clients, buildings, units, assets,
+# contracts, SLA rules, technicians, Zammad lookups) from the latest snapshot and
+# generates only the operational tables. Every number below is either SOURCED
+# (with the source named) or an ASSUMPTION. Change numbers here, never in code.
+
+seed: 20261130                 # same seed + same config = byte-identical snapshot
+
+period:
+  start: 2026-01-01
+  end: 2026-11-30              # inclusive. Requests are only generated while the
+                               # building's contract is valid (AFS-2026-003 starts
+                               # 2026-04-01), so Rheinpark has 8 months, the others 11.
+
+reference_snapshot: deployments/local-alpstein/snapshot           # real export (input)
+output_dir: deployments/local-alpstein/snapshot-synthetic         # generated snapshot
+
+# ---------------------------------------------------------------------------
+# How many requests
+# ---------------------------------------------------------------------------
+volume:
+  requests_per_unit_per_year:
+    apartment: 3.3             # SOURCED: Hemlane 2024, 3.30 per rental unit per year
+                               # (193k requests; multifamily 3.23). Property Meld reports
+                               # 4.8; we take the lower, larger-sample figure.
+    office: 5.0                # ASSUMPTION: more people and equipment per unit
+    retail: 4.0                # ASSUMPTION
+  building_requests_per_month: 1.5   # ASSUMPTION: common areas, technical rooms and
+                                     # building systems (lift, heating plant), per building
+
+# Relative volume by weekday (1.0 = average). ASSUMPTION: problems that start at the
+# weekend are reported on Monday; few reports on Saturday and Sunday.
+weekday_weights: {mon: 1.35, tue: 1.15, wed: 1.0, thu: 1.0, fri: 0.95, sat: 0.55, sun: 0.5}
+
+# When requests arrive (Europe/Zurich local time). ASSUMPTION.
+arrival_hours:
+  business: {hours: [7, 18], share: 0.70}
+  evening:  {hours: [18, 23], share: 0.24}
+  night:    {hours: [23, 7], share: 0.06}    # emergencies are 3x more likely at night
+
+# ---------------------------------------------------------------------------
+# What kind of requests
+# ---------------------------------------------------------------------------
+# Help desk fm_category values. SOURCED: plumbing is the most common request type
+# (Hemlane). The rest of the split is an ASSUMPTION. Categories without an asset in
+# a building (e.g. elevator in a 3-floor building) are never generated there.
+category_weights:
+  plumbing_water: 25
+  heating: 15
+  electrical: 12
+  appliances: 10
+  doors_locks: 10
+  other: 6
+  ventilation: 6
+  cleaning: 5
+  elevator: 4
+  structural: 4
+  pest_control: 3
+
+# Monthly volume multiplier per category (1.0 = average month).
+# SOURCED: October is the busiest HVAC month (heating restarts), September the
+# quietest (Samsara, 65M service trips). Swiss apartments rarely have AC, so only
+# the heating peak applies.
+seasonality:
+  heating:     {jan: 1.6, feb: 1.5, mar: 1.2, apr: 0.8, may: 0.5, jun: 0.3, jul: 0.3, aug: 0.3, sep: 0.4, oct: 1.9, nov: 1.6, dec: 1.7}
+  ventilation: {jan: 0.9, feb: 0.9, mar: 1.0, apr: 1.0, may: 1.1, jun: 1.2, jul: 1.3, aug: 1.2, sep: 1.0, oct: 0.9, nov: 0.8, dec: 0.8}
+  pest_control: {jan: 0.5, feb: 0.5, mar: 0.8, apr: 1.1, may: 1.4, jun: 1.5, jul: 1.6, aug: 1.6, sep: 1.3, oct: 1.0, nov: 0.7, dec: 0.5}
+  default: 1.0
+
+# Urgency (help desk urgency_level). ASSUMPTION.
+urgency_weights: {emergency: 5, high: 20, normal: 55, low: 20}
+urgency_overrides:             # ASSUMPTION: some categories are more often urgent
+  heating:        {emergency: 8, high: 40, normal: 42, low: 10}   # in winter months only
+  plumbing_water: {emergency: 10, high: 25, normal: 50, low: 15}  # leaks, flooding
+  elevator:       {emergency: 15, high: 45, normal: 35, low: 5}   # person trapped
+  structural:     {emergency: 8, high: 20, normal: 50, low: 22}
+
+# ---------------------------------------------------------------------------
+# Intake and the AI agent
+# ---------------------------------------------------------------------------
+intake:
+  unknown_sender: 0.02         # ASSUMPTION: sender not a registered contact
+  not_a_request: 0.03          # ASSUMPTION: thank-you notes, questions
+  duplicate: 0.02              # ASSUMPTION: reported twice, later merged
+  empty_building_when_unresolved: true   # SOURCED: live tickets 78 to 108 store ''
+                                         # in fm_building when no building was found
+
+agent:
+  role_card_version: 1.3.0
+  # The agent escalates (group Needs Review) when the help desk's rules would:
+  # not covered, emergency, no technician with the skill in the region (pest
+  # control in Basel), unknown sender, possible cost above the limit, low confidence.
+  cost_risk_share: 0.05        # ASSUMPTION
+  low_confidence_share: 0.04   # ASSUMPTION
+  safety_override_share: 0.01  # ASSUMPTION: safety rules raise the model's urgency
+  model_fallback_share: 0.08   # ASSUMPTION: small model fails, large model retries
+  # Small model 85%, large model 15% of calls; cost and token ranges per call.
+  models:
+    gpt-5.4-mini: {share: 0.85, prompt_tokens: [600, 1100], completion_tokens: [100, 220], cost_microusd: [250, 600]}
+    gpt-5.4:      {share: 0.15, prompt_tokens: [600, 1100], completion_tokens: [100, 220], cost_microusd: [2000, 5000]}
+
+# ---------------------------------------------------------------------------
+# How humans handle requests (all times in business minutes of the contract's
+# calendar, except 24x7 urgencies which use clock minutes)
+# ---------------------------------------------------------------------------
+handling:
+  # First public reply to the client (= response, clause 5.0). Lognormal median.
+  first_response_median_min:
+    Dispatch: 75               # routine, agent already prepared everything
+    Needs Review: 210          # a person has to read and decide first
+    emergency: 25              # any group, counted around the clock
+  # Time from receipt until the work is done (state pending close). Median per
+  # category, business hours. ASSUMPTION.
+  resolution_median_hours:
+    plumbing_water: 14
+    heating: 12
+    electrical: 10
+    appliances: 26
+    doors_locks: 9
+    other: 16
+    ventilation: 18
+    cleaning: 8
+    elevator: 20
+    structural: 40
+    pest_control: 30
+  emergency_resolution_median_hours: 3   # made safe, counted around the clock
+  tier_speed: {premium: 0.8, standard: 1.0, basic: 1.3}   # ASSUMPTION
+  on_hold_share: 0.15          # ASSUMPTION: waiting for parts or access (pending reminder)
+  on_hold_median_hours: 30
+  pending_close_hours: 72      # auto-close window after the work is done
+  auto_close_delay_minutes: [1, 6]       # SOURCED: ticket #77 closed 4m45s after pending_time
+  reopen_rate:
+    default: 0.06              # SOURCED range: first-time fix targets ~80%+, typical 74%
+    plumbing_water: 0.12       # SOURCED: plumbing has the highest repeat rate (Hemlane)
+
+# Deliberate weak spots, so analytics has real patterns to find. Each one is
+# realistic for FM and each is a question the agent should be able to answer.
+weak_spots:
+  - name: rhp9_elevator_parts
+    description: Elevator repairs at RHP9 wait for the manufacturer's spare parts.
+    match: {building: RHP9, category: elevator}
+    resolution_factor: 2.5
+  - name: zentralschweiz_heating_peak
+    description: Not enough HVAC technicians in Zentralschweiz when heating restarts.
+    match: {region: Zentralschweiz, category: heating, months: [10, 11]}
+    resolution_factor: 1.6
+    first_response_factor: 1.4
+  - name: basel_pest_control
+    description: No pest control technician in Nordwestschweiz; always escalated, slow.
+    match: {region: Nordwestschweiz, category: pest_control}
+    resolution_factor: 2.0
+  # The Nidwalden calendar mismatch (SEE5, Josefstag) needs no rule here: it comes
+  # from the help desk's own sla.py using the building's canton.
+
+# ---------------------------------------------------------------------------
+# Zammad behaviour to copy exactly (observed on live data, see SPEC section 12)
+# ---------------------------------------------------------------------------
+zammad_behaviour:
+  close_time_skew_ms: [-1, 1]  # SOURCED: ticket #73, last_close_at 1 ms before close_at
+  empty_text_field: ""         # SOURCED: unset text fields are '' (tickets 78 to 108)
+  agent_triage_delay_seconds: [5, 12]    # SOURCED: ticket #77, about 8 s after creation
+  notification_delay_seconds: [2, 5]     # SOURCED: ticket #77
+
+# Results the generated data should land near. Not inputs: checked in Step 7.
+targets:
+  tickets_total: [800, 1000]
+  response_sla_compliance: [0.85, 0.93]
+  resolution_sla_compliance: [0.80, 0.90]
+  first_time_fix_rate: [0.85, 0.95]      # = 1 - reopen rate
+  escalation_rate: [0.20, 0.40]

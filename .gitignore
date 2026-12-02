@@ -14,4 +14,4 @@ dbt/.user.yml
 logs/
 
 # Client data: snapshots are real company data. Never commit them.
-deployments/*/snapshot/
+deployments/*/snapshot*/
