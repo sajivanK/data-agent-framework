@@ -59,16 +59,6 @@ VALUE_ATTRIBUTES = {"state", "group", "priority", "tag", "fm_category", "fm_buil
                     "first_response_at", "last_contact_at", "last_contact_customer_at",
                     "last_contact_agent_at", "last_owner_update_at"}
 
-# Ticket titles. Plain, without names, like a tenant's subject line. ASSUMPTION.
-TITLES = {
-    "heating": "Heating not working", "plumbing_water": "Water leak",
-    "electrical": "Power failure", "elevator": "Lift out of order",
-    "ventilation": "Ventilation noisy", "doors_locks": "Door does not lock",
-    "appliances": "Appliance broken", "cleaning": "Stairwell needs cleaning",
-    "pest_control": "Pests spotted", "structural": "Crack in the wall", "other": "Question",
-}
-
-
 # ---------------------------------------------------------------------------
 # Formats, exactly as psql's COPY ... CSV produces them
 # ---------------------------------------------------------------------------
@@ -360,10 +350,6 @@ class TicketWriter:
                 self.change(at, user, "pending_time", None)
         self.notify(at, user)
 
-    def title(self) -> str:
-        a = self.t.arrival
-        return TITLES[self.t.category] + (f" in {a.unit_number}" if a.unit_number else "")
-
     def ticket_row(self) -> dict:
         t, f, a = self.t, self.f, self.t.arrival
         close_at, last_close_at = f["close_at"], f["last_close_at"]
@@ -373,7 +359,6 @@ class TicketWriter:
             last_close_at = close_at + timedelta(milliseconds=skew)
         return {
             "id": self.ticket_id, "number": str(TICKET_NUMBER_OFFSET + self.life.run_no),
-            "title": self.title(),
             "group_id": self.ids.group[f["group"]], "priority_id": self.ids.priority[f["priority"]],
             "state_id": self.ids.state[f["state"]], "organization_id": self.ids.org_of_contract[a.contract_number],
             "owner_id": self.ids.system_user,            # tickets stay unassigned (SOURCED: owner set once in 38)
@@ -442,7 +427,8 @@ def _tool_json(life: Life, call, writer: TicketWriter, ids: Ids, book) -> tuple[
         args = {"category": t.category, "priority": t.urgency, "ticket_id": ticket_id,
                 "agent_status": t.agent_status}
         updated = ["fm_agent_status", "fm_category"]
-        ticket = {"group": F.START_GROUP, "state": "new", "title": writer.title(),
+        # No "title": the connector strips it (M2 decision), so the synthetic rows do too.
+        ticket = {"group": F.START_GROUP, "state": "new",
                   "number": str(TICKET_NUMBER_OFFSET + life.run_no),
                   "priority": t.zammad_priority or F.ZAMMAD_DEFAULT_PRIORITY, "ticket_id": ticket_id,
                   "created_at": iso_z(a.received_at), "customer_id": writer.customer,

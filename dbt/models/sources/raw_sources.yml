@@ -498,6 +498,15 @@ sources:
                   or tool in ('check_coverage', 'compute_sla_deadline', 'find_technician',
                               'hold_slot', 'release_slot', 'set_triage_fields',
                               'move_to_group', 'add_tags')
+          - expression_is_true:
+              name: tool_call_results_carry_no_ticket_title
+              description: >-
+                Privacy (M2 decision). Ticket titles are free text and never leave
+                Zammad, not even inside a tool result. Failing rows are NOT stored.
+              config:
+                store_failures: false
+              arguments:
+                expression: "result #> '{ticket,title}' is null"
         columns:
           - name: id
             data_tests: [unique, not_null]

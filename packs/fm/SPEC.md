@@ -165,6 +165,7 @@ Grain: one row per person who performs work.
 | team_id | text FK cap | |
 | is_internal | boolean req | |
 | trades | text[] req | canonical categories the person is qualified for |
+| source_trades | text[] cap | the source's skills, kept because several map to one canonical category (M2) |
 | home_region | text cap | |
 | is_active | boolean req | |
 
@@ -180,7 +181,7 @@ Grain: one row per service contract between the FM company and a client.
 | client_id | text FK req | |
 | contract_number | text req | |
 | tier | text cap | |
-| status | text req | `draft` \| `active` \| `expired` \| `terminated` |
+| status | text req | `draft` \| `active` \| `suspended` \| `expired` \| `terminated` (`suspended` added in M2) |
 | source_status | text cap | |
 | valid_from | date req | |
 | valid_to | date cap | null means open-ended |
@@ -198,6 +199,8 @@ Grain: one row per machine-readable term of a contract.
 | term_id, contract_id | |
 | term_type | `sla_target` \| `scope_included` \| `scope_excluded` \| `cost_limit` \| `penalty` \| `other` |
 | category | canonical category, for scope terms |
+| source_category | the source category, for scope terms. Needed because several source categories can map to one canonical category, and a contract can include one and exclude another (M2, see 11) |
+| source_priority | the source urgency, for SLA terms |
 | priority | canonical priority, for SLA terms |
 | metric | e.g. `response_hours`, `resolution_hours` |
 | threshold_value, unit | |
@@ -244,7 +247,7 @@ Grain: one row per work order (reactive request, planned job, inspection).
 |---|---|---|
 | work_order_id | text PK req | |
 | number | text req | |
-| title | text req | |
+| title | text req | derived, never free text: canonical category and location, e.g. `plumbing at SEE12 4B` (M2 decision, rule 9) |
 | client_id | text FK req | |
 | contract_id | text FK cap | contract valid at `created_at` |
 | location_id | text FK cap | most specific known location |
@@ -375,7 +378,8 @@ Note: Zammad marks `pending reminder` and `pending close` with `ignore_escalatio
 
 | Canonical | Rule |
 |---|---|
-| number, title | `tickets.number`, `tickets.title` |
+| number | `tickets.number` |
+| title | derived from category and location. `tickets.title` is not exported (M2 decision) |
 | client_id | `organization_id` through `client_orgs.zammad_org_id` |
 | location_id | unit matched by `fm_building` + `fm_unit`; else building matched by `fm_building`; else null and counted by a test |
 | contract_id | contract of the client with `valid_from <= created_at::date` and (`valid_to` null or `> created_at::date`) |
@@ -435,8 +439,10 @@ Actor type, from the Zammad user who wrote the history row or article (logins in
 |---|---|
 | system user `-` (id 1) | `system` (scheduler, e.g. auto-close) |
 | service agent login | `automation` |
-| article sender `Customer` | `customer`, whoever created it |
+| article sender `Customer`, or the ticket's own `customer_id` | `customer` |
 | any other user | `human` |
+
+Decided in M2: the ticket's `customer_id` identifies the customer, so Zammad users and roles are not exported. Edge case: a customer acting on someone else's ticket would be typed `human`; this does not happen in this setup.
 
 **automation_runs**: `agent_runs` with aggregates from `extractions` (models, model calls, `cost_microusd / 1e6` in USD), `tool_calls` (count) and `approvals` (needed human, status, decided at). `automation_name = 'dispatch_agent'`, `automation_version = role_card_version`.
 
@@ -554,6 +560,13 @@ Agreed 2026-11-29: priorities `p1`..`p5`; currency CHF; at-risk threshold 120 bu
 Changed in v0.2: instead of adding a custom "completed" state in Zammad, use the existing **pending close** state as completed. It already means "work done, waiting for confirmation", and it auto-closes after the pending time, which models client sign-off. The synthetic source uses this rule; the live confirmation is part of M7.
 
 Agreed 2026-12-01: response = first public agent article (7.6).
+
+Agreed 2026-12-02 (M2):
+- **Titles**: `tickets.title` is free text and is no longer exported; `work_orders.title` is derived from category and location. The ticket title is also removed from tool results (`set_triage_fields`). Two privacy tests guard this.
+- **Actors**: typed with the ticket's `customer_id`, no export of Zammad users (7.3).
+- **Contract status** `suspended` added to the canonical list.
+- **Coarse canonical categories**: several help desk categories map to one canonical category (heating and ventilation to `hvac`, doors_locks and structural to `building_fabric`, appliances and other to `other`). Contracts AFS-2026-001 and 002 include doors_locks but exclude structural, and 001 includes appliances but excludes other. So "is building fabric covered?" has no single answer. Coverage answers must use `source_category`; the warning test `contract_scope_conflicts` lists every such case. Technicians keep `source_trades` for the same reason.
+- **SLA definitions** (clause 5.0) and `pause_on_hold` live in deployment settings, not in SQL.
 
 ## 12. Demo data (M1)
 

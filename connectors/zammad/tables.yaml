@@ -93,13 +93,12 @@ tables:
 
   tickets:
     # No escalation or *_in_min columns: Zammad SLAs are not used (SPEC 7.4).
-    # title is kept for now; whether it reaches the canonical model is decided in M2,
-    # because occupants sometimes type names into it.
+    # No title: occupants type free text into it, sometimes names. Decided in M2
+    # (2026-12-02): work_orders.title is derived from category and location instead.
     primary_key: [id]
     columns:
       - {name: id, type: bigint}
       - {name: number, type: text}
-      - {name: title, type: text}
       - {name: group_id, type: bigint}
       - {name: priority_id, type: bigint}
       - {name: state_id, type: bigint}

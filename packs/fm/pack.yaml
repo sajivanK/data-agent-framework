@@ -42,3 +42,9 @@ values:
   actor_type: [human, automation, customer, system]
 
   sla_clock: [business_hours, 24x7]
+
+  # Added in M2. suspended added to the SPEC list (draft, active, expired,
+  # terminated) because the help desk and CAFM systems use it.
+  contract_status: [draft, active, suspended, expired, terminated]
+
+  term_type: [sla_target, scope_included, scope_excluded, cost_limit, penalty, other]

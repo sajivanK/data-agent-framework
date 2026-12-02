@@ -1,0 +1,219 @@
+# Canonical FM model: reference tables (M2). Spec: packs/fm/SPEC.md section 5.
+#
+# Every table: primary key unique and not null, foreign keys resolve, enums hold
+# canonical values from the pack (raw_config.pack_values). An unmapped source value
+# becomes NULL in the mapping and fails a not_null or enum test: never 'other'.
+
+version: 2
+
+models:
+  - name: clients
+    description: One row per customer of the FM company (SPEC 5.1).
+    columns:
+      - name: client_id
+        data_tests: [unique, not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: is_active
+        data_tests: [not_null]
+
+  - name: calendars
+    description: One row per business-hours calendar (SPEC 5.2), generated from config.
+    columns:
+      - name: calendar_id
+        data_tests: [unique, not_null]
+      - name: timezone
+        data_tests: [not_null]
+      - name: business_hours
+        data_tests: [not_null]
+      - name: holidays
+        data_tests: [not_null]
+
+  - name: locations
+    description: One row per physical place, buildings and their units (SPEC 5.3).
+    columns:
+      - name: location_id
+        data_tests: [unique, not_null]
+      - name: client_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('clients'), field: client_id}
+      - name: parent_location_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('locations'), field: location_id}
+      - name: location_type
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: locations_location_type_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'location_type'"
+      - name: name
+        data_tests: [not_null]
+      - name: calendar_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('calendars'), field: calendar_id}
+
+  - name: assets
+    description: One row per maintainable asset (SPEC 5.4).
+    columns:
+      - name: asset_id
+        data_tests: [unique, not_null]
+      - name: client_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('clients'), field: client_id}
+      - name: location_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('locations'), field: location_id}
+      - name: category
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: assets_category_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'category'"
+
+  - name: technicians
+    description: One row per person who performs work (SPEC 5.6). No contact details.
+    columns:
+      - name: technician_id
+        data_tests: [unique, not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: is_internal
+        data_tests: [not_null]
+      - name: trades
+        data_tests: [not_null]
+      - name: is_active
+        data_tests: [not_null]
+
+  - name: contracts
+    description: One row per service contract (SPEC 5.7).
+    columns:
+      - name: contract_id
+        data_tests: [unique, not_null]
+      - name: client_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('clients'), field: client_id}
+      - name: contract_number
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: contracts_status_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'contract_status'"
+      - name: valid_from
+        data_tests: [not_null]
+      - name: currency
+        data_tests: [not_null]
+
+  - name: contract_terms
+    description: One row per machine-readable contract term (SPEC 5.8).
+    columns:
+      - name: term_id
+        data_tests: [unique, not_null]
+      - name: contract_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('contracts'), field: contract_id}
+      - name: term_type
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: contract_terms_term_type_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'term_type'"
+      - name: category
+        description: Canonical category, scope terms only.
+        data_tests:
+          - not_null:
+              name: contract_terms_scope_terms_have_a_category
+              config:
+                where: "term_type in ('scope_included', 'scope_excluded')"
+          - has_mapping:
+              name: contract_terms_category_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'category'"
+      - name: priority
+        description: Canonical priority, SLA terms only.
+        data_tests:
+          - not_null:
+              name: contract_terms_sla_terms_have_a_priority
+              config:
+                where: "term_type = 'sla_target'"
+          - has_mapping:
+              name: contract_terms_priority_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'priority'"
+      - name: origin
+        data_tests: [not_null]
+
+  - name: sla_policies
+    description: One row per contract and urgency (SPEC 5.9).
+    columns:
+      - name: sla_policy_id
+        data_tests: [unique, not_null]
+      - name: contract_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('contracts'), field: contract_id}
+      - name: priority
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: sla_policies_priority_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'priority'"
+      - name: clock
+        data_tests:
+          - not_null
+          - has_mapping:
+              name: sla_policies_clock_is_canonical
+              arguments:
+                to: source('config', 'pack_values')
+                field: value
+                to_where: "enum_name = 'sla_clock'"
+      - name: calendar_id
+        description: The calendar the contract names (clause 1.2). Missing config fails here.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('calendars'), field: calendar_id}
+      - name: pause_on_hold
+        data_tests: [not_null]
+      - name: response_target_min
+        data_tests: [not_null]
+      - name: resolution_target_min
+        data_tests: [not_null]
+      - name: response_definition
+        data_tests: [not_null]
+      - name: resolution_definition
+        data_tests: [not_null]

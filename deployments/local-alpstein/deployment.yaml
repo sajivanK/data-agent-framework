@@ -1,12 +1,11 @@
 # Deployment: one installation of the framework for one FM company.
-# Everything specific to this company lives here.
+# Everything specific to this company lives here. Pack and core code stay generic.
 
 deployment: local-alpstein
 display_name: Alpstein Facility Services AG (fictional demo)
 pack: fm
 
-# WHERE the data lives. The key becomes the raw schema: raw_zammad, raw_helpdesk.
-# The connector (Step 5) says WHAT to read; this says WHERE to read it.
+# Sources. The key becomes the raw schema name: raw_<key>.
 sources:
   zammad:
     connector: zammad
@@ -23,8 +22,7 @@ sources:
       database: servicedesk
       user: fm
 
-# Fills {zammad_user_logins} in the Zammad connector.
-# Matched by login, never by id: ids differ between installations.
+# Technical Zammad users the mapping needs (exported by login, never by id).
 zammad_users:
   system: "-"
   service_agent: service.agent@example.com
@@ -34,9 +32,16 @@ settings:
   timezone: Europe/Zurich
   at_risk_threshold_min: "120"
   technicians_internal_by_default: "true"
+  # SLA definitions from clause 5.0 of the contracts (identical in all three).
+  # Shown in trust receipts, so users see exactly what was measured.
+  sla_pause_on_hold: "false"          # clause 5.0 pauses only outside business hours
+  sla_response_definition: >-
+    Time from receipt of a Service Request until the Provider confirms the request
+    and names the next step (clause 5.0).
+  sla_resolution_definition: >-
+    Time from receipt of a Service Request until the defect is fixed or made safe
+    (clause 5.0).
 
-# What this company's data CAN answer. If a capability is false, the agent
-# says "not available for this deployment" instead of guessing.
 capabilities:
   has_event_history: true
   has_first_response: true
@@ -53,47 +58,47 @@ capabilities:
   has_floor_area: false
 
 priority_map:
-  urgency:              # help desk urgency (the true priority, 4 levels)
+  urgency:              # help desk urgency_level -> canonical
     emergency: p1
     high: p2
     normal: p3
     low: p4
-  zammad_priority:      # fallback when no urgency is known (only 3 levels)
+  zammad_priority:      # fallback when no urgency is known
     "3 high": p2
     "2 normal": p3
     "1 low": p4
 
-# Mapped by Zammad state TYPE, not state name.
-status_map:
+status_map:             # Zammad state TYPE name -> canonical status
   new: new
   open: in_progress
   pending reminder: on_hold
-  pending action: completed     # the state "pending close": work done, waiting to auto-close
+  pending action: completed     # state "pending close": work done, waiting to auto-close
   closed: closed
   merged: cancelled
   removed: cancelled
 
-# Help desk fm_category -> pack category. All 11 values, matching contract section 3.
+# Help desk fm_category enum value -> canonical category.
+# Every value in the source enum must appear here; a dbt test warns until it does.
+# Fill in after the first snapshot: see raw_helpdesk.enum_values where enum_name = 'fm_category'.
 category_map:
-  heating: hvac              # clause 3.1
-  plumbing_water: plumbing   # clause 3.2
-  electrical: electrical     # clause 3.3
-  elevator: lifts            # clause 3.4
-  ventilation: hvac          # clause 3.5
-  doors_locks: building_fabric   # clause 3.6
-  appliances: other          # clause 3.7: no pack category; see note
-  cleaning: cleaning         # clause 3.8
-  pest_control: pest_control # clause 3.9
-  structural: building_fabric    # clause 3.10
-  other: other               # clause 3.11
+  heating: hvac
+  plumbing_water: plumbing
+  electrical: electrical
+  elevator: lifts
+  ventilation: hvac
+  doors_locks: building_fabric
+  appliances: other
+  cleaning: cleaning
+  pest_control: pest_control
+  structural: building_fabric
+  other: other
 
 # Business hours per contract, from each contract's clause 1.2.
 contract_calendars:
-  AFS-2026-001: {subdivision: LU, clause_ref: "1.2"}    # canton of Lucerne
-  AFS-2026-002: {subdivision: ZG, clause_ref: "1.2"}    # canton of Zug
-  AFS-2026-003: {subdivision: BS, clause_ref: "1.2"}    # canton of Basel-Stadt
+  AFS-2026-001: {subdivision: LU, clause_ref: "1.2"}    # "public holidays in the canton of Lucerne"
+  AFS-2026-002: {subdivision: ZG, clause_ref: "1.2"}
+  AFS-2026-003: {subdivision: BS, clause_ref: "1.2"}
 
-# How to build the business-hours calendars (Step 9).
 calendars:
   country: CH
   timezone: Europe/Zurich
@@ -107,5 +112,6 @@ calendars:
     fri: [["08:00", "17:00"]]
     sat: []
     sun: []
-  # Also build a calendar for every canton that has a building.
+  # Also build calendars for every canton that has a building, so the
+  # location fallback and the contract-vs-building check both work.
   subdivisions_query: SELECT DISTINCT canton FROM raw_helpdesk.buildings

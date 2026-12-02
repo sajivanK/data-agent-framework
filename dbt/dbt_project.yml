@@ -9,8 +9,15 @@ test-paths: ["tests"]
 target-path: target
 clean-targets: [target, logs]
 
-# Save the failing rows of every test in the verification schema.
-# The verification engine (M4) builds trust receipts from these tables.
+# canonical: the FM model (packs/fm/SPEC.md section 5), tables the agent reads.
+models:
+  data_agent_framework:
+    canonical:
+      +schema: canonical
+      +materialized: table
+
+# Test results are stored in the verification schema. The verification engine
+# (M4) builds trust receipts from these tables.
 data_tests:
   data_agent_framework:
     +store_failures: true

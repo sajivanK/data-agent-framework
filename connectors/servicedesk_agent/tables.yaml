@@ -187,11 +187,13 @@ tables:
                THEN arguments END
       - name: result
         type: jsonb
+        # set_triage_fields returns the ticket, including its free-text title:
+        # removed here, like tickets.title (M2 decision).
         expr: >-
           CASE WHEN tool IN ('check_coverage', 'compute_sla_deadline', 'find_technician',
                              'hold_slot', 'release_slot', 'set_triage_fields',
                              'move_to_group', 'add_tags')
-               THEN result END
+               THEN result #- '{ticket,title}' END
       - {name: allowed, type: boolean}
       - {name: denied_reason, type: text}
       - {name: latency_ms, type: integer}
