@@ -1,7 +1,8 @@
 version: 2
 
 # Raw layer: exact copies of source tables plus deployment config.
-# These tests check that a snapshot loaded completely and consistently.
+# M0 checks that a snapshot loaded completely and consistently.
+# Staging and canonical models (M2) read only from these sources.
 
 sources:
   - name: zammad
@@ -98,6 +99,131 @@ sources:
             data_tests: [unique, not_null]
           - name: name
             data_tests: [unique, not_null]
+
+      # ---- Operational tables ----
+      - name: tickets
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "updated_at >= created_at"
+          - expression_is_true:
+              description: Closing never happens before the ticket exists.
+              arguments:
+                expression: "close_at is null or close_at >= created_at"
+          - expression_is_true:
+              description: >-
+                Zammad sets close_at on the first close and last_close_at on every close
+                (ticket #77). Both are written in the same save but can differ by a
+                millisecond either way (ticket #73), hence the 1 second tolerance.
+              arguments:
+                expression: "last_close_at is null or (close_at is not null and last_close_at >= close_at - interval '1 second')"
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: number
+            data_tests: [unique, not_null]
+          - name: state_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'ticket_states')
+                    field: id
+          - name: priority_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'ticket_priorities')
+                    field: id
+          - name: group_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'groups')
+                    field: id
+          - name: organization_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'organizations')
+                    field: id
+          - name: fm_building
+            data_tests:
+              - relationships:
+                  description: >-
+                    Cross-source. The building the agent set exists in the help desk.
+                    Zammad stores an unset text field as '' (not NULL), so '' is skipped
+                    here and turned into NULL in staging.
+                  arguments:
+                    to: source('helpdesk', 'buildings')
+                    field: code
+                  config:
+                    where: "fm_building <> ''"
+          - name: fm_category
+            data_tests:
+              - has_mapping:
+                  arguments:
+                    to: source('config', 'category_map')
+                    field: source_value
+                  config:
+                    severity: warn
+      - name: ticket_articles
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: ticket_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'tickets')
+                    field: id
+          - name: sender_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'ticket_article_senders')
+                    field: id
+          - name: type_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'ticket_article_types')
+                    field: id
+      - name: histories
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: history_object_id
+            data_tests:
+              - has_mapping:
+                  name: histories_are_ticket_history_only
+                  description: Privacy. The export must only ever contain ticket history, never user or organization history.
+                  arguments:
+                    to: source('zammad', 'history_objects')
+                    field: id
+                    to_where: "name = 'Ticket'"
+          - name: history_type_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'history_types')
+                    field: id
+          - name: history_attribute_id
+            data_tests:
+              - relationships:
+                  arguments:
+                    to: source('zammad', 'history_attributes')
+                    field: id
+          - name: o_id
+            data_tests:
+              - relationships:
+                  description: History rows belong to an existing ticket. Warns, because deleting test tickets can leave history behind.
+                  arguments:
+                    to: source('zammad', 'tickets')
+                    field: id
+                  config:
+                    severity: warn
 
   - name: helpdesk
     schema: raw_helpdesk
@@ -275,6 +401,151 @@ sources:
                   config:
                     where: "enum_name = 'fm_category'"
                     severity: warn
+
+      # ---- Operational tables ----
+      - name: agent_runs
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "finished_at is null or finished_at >= started_at"
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: zammad_ticket_id
+            data_tests:
+              - relationships:
+                  description: Cross-source. Every run belongs to a Zammad ticket. Warns, because demo resets delete tickets.
+                  arguments:
+                    to: source('zammad', 'tickets')
+                    field: id
+                  config:
+                    severity: warn
+          - name: status
+            data_tests:
+              - has_mapping:
+                  name: agent_runs_status_is_a_run_status
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'run_status'"
+          - name: decision
+            data_tests:
+              - has_mapping:
+                  name: agent_runs_decision_is_a_run_decision
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'run_decision'"
+      - name: extractions
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "confidence is null or (confidence >= 0 and confidence <= 1)"
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: run_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'agent_runs')
+                    field: id
+          - name: model_urgency
+            data_tests:
+              - has_mapping:
+                  name: extractions_urgency_is_an_urgency_level
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'urgency_level'"
+          - name: model_category
+            data_tests:
+              - has_mapping:
+                  name: extractions_category_is_an_fm_category
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'fm_category'"
+      - name: tool_calls
+        data_tests:
+          - expression_is_true:
+              name: tool_call_arguments_only_for_allowlisted_tools
+              description: >-
+                Privacy. Arguments and results may only be present for tools on the
+                connector's allowlist. Fails if the export ever lets personal data through.
+                Failing rows are NOT stored: they would contain the leaked data, and the
+                verification schema is readable by the agent role.
+              config:
+                store_failures: false
+              arguments:
+                expression: >-
+                  (arguments is null and result is null)
+                  or tool in ('check_coverage', 'compute_sla_deadline', 'find_technician',
+                              'hold_slot', 'release_slot', 'set_triage_fields',
+                              'move_to_group', 'add_tags')
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: run_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'agent_runs')
+                    field: id
+      - name: approvals
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: run_id
+            data_tests:
+              - unique
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'agent_runs')
+                    field: id
+          - name: status
+            data_tests:
+              - has_mapping:
+                  name: approvals_status_is_an_approval_status
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'approval_status'"
+      - name: technician_slots
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "ends_at > starts_at"
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: technician_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'technicians')
+                    field: id
+          - name: held_for_run_id
+            data_tests:
+              - relationships:
+                  description: A held slot points to a real agent run. Warns, because demo resets delete runs.
+                  arguments:
+                    to: source('helpdesk', 'agent_runs')
+                    field: id
+                  config:
+                    severity: warn
+          - name: status
+            data_tests:
+              - has_mapping:
+                  name: technician_slots_status_is_a_slot_status
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'slot_status'"
 
   - name: config
     schema: raw_config
