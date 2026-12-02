@@ -642,6 +642,18 @@ sources:
     tables:
       - name: load_runs
         description: One row per table per load. Used for freshness in trust receipts.
+        data_tests:
+          - expression_is_true:
+              name: latest_load_records_synthetic_flag
+              description: >-
+                Every row of the latest load says whether the snapshot was synthetic.
+                Older rows may be NULL (loaded before M1 step 6d).
+              arguments:
+                expression: >-
+                  synthetic is not null
+                  or loaded_at < (select max(loaded_at) from {{ source('ops', 'load_runs') }})
         columns:
           - name: load_run_id
             data_tests: [not_null]
+          - name: synthetic
+            description: true for a generated snapshot, false for a real export, NULL if not recorded.

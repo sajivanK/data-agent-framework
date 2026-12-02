@@ -1,6 +1,14 @@
 """Load a snapshot (CSV files + manifest) into raw_<source> schemas.
 
-Everything runs in the caller's transaction: a failed load changes nothing.
+Guarantees:
+- every file matches the checksum and row count in its manifest
+- every CSV header matches the connector definition exactly
+- raw tables have the declared columns and types; drift fails the load
+  unless --recreate is given
+- primary keys are enforced, so duplicate rows fail the load
+- everything runs in the caller's transaction: a failed load changes nothing
+- every load records whether the snapshot was synthetic (ops.load_runs.synthetic),
+  so any number downstream can say if it came from real operations
 """
 
 from __future__ import annotations
@@ -30,13 +38,17 @@ CREATE TABLE IF NOT EXISTS ops.load_runs (
   file_sha256          text        NOT NULL,
   snapshot_exported_at timestamptz,
   loaded_at            timestamptz NOT NULL DEFAULT now(),
+  synthetic            boolean,
   PRIMARY KEY (load_run_id, source, table_name)
 )
 """
+# Added in M1 step 6d. Rows loaded before that keep NULL: "not recorded", never a guess.
+OPS_MIGRATIONS = [
+    "ALTER TABLE ops.load_runs ADD COLUMN IF NOT EXISTS synthetic boolean",
+]
 
 
 def _existing_columns(cur: psycopg.Cursor, schema: str, table: str) -> list[tuple[str, str]] | None:
-    """Column names and types of a table as Postgres sees them, or None if it doesn't exist."""
     cur.execute(
         """
         SELECT a.attname, format_type(a.atttypid, a.atttypmod)
@@ -53,7 +65,6 @@ def _existing_columns(cur: psycopg.Cursor, schema: str, table: str) -> list[tupl
 
 
 def _ensure_table(cur: psycopg.Cursor, schema: str, table: Table, recreate: bool) -> None:
-    """Create the raw table if missing. If it exists with a different shape, stop (or rebuild with --recreate)."""
     expected = [(c.name, RAW_TYPES[c.type]) for c in table.columns]
     existing = _existing_columns(cur, schema, table.name)
     if existing is not None and existing != expected:
@@ -61,7 +72,8 @@ def _ensure_table(cur: psycopg.Cursor, schema: str, table: Table, recreate: bool
             raise LoadError(
                 f"{schema}.{table.name} does not match the connector definition.\n"
                 f"  in database: {existing}\n  expected:    {expected}\n"
-                f"Run the load with --recreate to rebuild raw tables.")
+                f"Run the load with --recreate to rebuild raw tables (dependent dbt views are "
+                f"dropped and rebuilt by the next dbt run).")
         cur.execute(f"DROP TABLE {quote_ident(schema)}.{quote_ident(table.name)} CASCADE")
     cur.execute(build_raw_ddl(schema, table))
 
@@ -80,10 +92,21 @@ def load_snapshot(conn: psycopg.Connection, dep: Deployment, snapshot_dir: Path,
     if manifest.get("deployment") != dep.name:
         raise LoadError(f"Snapshot is for deployment {manifest.get('deployment')!r}, not {dep.name!r}")
     exported_at = datetime.fromisoformat(manifest["exported_at"]) if manifest.get("exported_at") else None
+    synthetic = manifest.get("synthetic", False)
+    if not isinstance(synthetic, bool):
+        raise LoadError(f"manifest 'synthetic' must be true or false, got {synthetic!r}")
+    if synthetic:
+        gen = manifest.get("generator", {})
+        print(f"  SYNTHETIC snapshot (generator seed {gen.get('seed')}, reference export "
+              f"{gen.get('reference_exported_at')}). Numbers from this load are not real operations.")
+    else:
+        print(f"  Real export of {manifest.get('exported_at')}")
 
     run_id = uuid.uuid4()
     with conn.cursor() as cur:
         cur.execute(OPS_DDL)
+        for statement in OPS_MIGRATIONS:
+            cur.execute(statement)
         for key, source in dep.sources.items():
             m_tables = (manifest.get("sources", {}).get(key) or {}).get("tables")
             if m_tables is None:
@@ -98,22 +121,16 @@ def load_snapshot(conn: psycopg.Connection, dep: Deployment, snapshot_dir: Path,
                 path = snapshot_dir / entry["file"]
                 if not path.is_file():
                     raise LoadError(f"Missing file {path}")
-
-                # Guarantee 1: the file is exactly what the export wrote.
                 digest = sha256_file(path)
                 if digest != entry["sha256"]:
                     raise LoadError(f"{path}: checksum does not match manifest (file changed after export?)")
 
-                # Guarantee 2: the columns are exactly the connector's columns.
                 header = _read_header(path)
                 if sorted(header) != sorted(table.column_names) or len(header) != len(set(header)):
                     raise LoadError(f"{path}: header {header} does not match connector columns "
                                     f"{table.column_names}")
 
-                # Guarantee 3: the raw table has the declared shape.
                 _ensure_table(cur, source.raw_schema, table, recreate)
-
-                # Replace the contents. COPY streams the file straight into Postgres.
                 target = f"{quote_ident(source.raw_schema)}.{quote_ident(tname)}"
                 cur.execute(f"TRUNCATE {target}")
                 cols = ", ".join(quote_ident(h) for h in header)
@@ -121,9 +138,7 @@ def load_snapshot(conn: psycopg.Connection, dep: Deployment, snapshot_dir: Path,
                         f"COPY {target} ({cols}) FROM STDIN WITH (FORMAT csv, HEADER true)") as copy:
                     for chunk in iter(lambda: f.read(1 << 16), b""):
                         copy.write(chunk)
-                # Guarantee 4 happens inside COPY: a duplicate primary key raises an error here.
 
-                # The database must now hold exactly the rows the manifest promised.
                 cur.execute(f"SELECT count(*) FROM {target}")
                 loaded = cur.fetchone()[0]
                 if loaded != entry["rows"]:
@@ -131,8 +146,8 @@ def load_snapshot(conn: psycopg.Connection, dep: Deployment, snapshot_dir: Path,
 
                 cur.execute(
                     "INSERT INTO ops.load_runs (load_run_id, deployment, source, table_name, row_count, "
-                    "file_sha256, snapshot_exported_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    (run_id, dep.name, key, tname, loaded, digest, exported_at),
+                    "file_sha256, snapshot_exported_at, synthetic) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (run_id, dep.name, key, tname, loaded, digest, exported_at, synthetic),
                 )
-                print(f"  {source.raw_schema}.{tname:<30} {loaded:>7} rows")
+                print(f"  {target:<45} {loaded:>7} rows")
     return run_id
