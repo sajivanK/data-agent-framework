@@ -739,6 +739,13 @@ sources:
                   arguments:
                     to: source('config', 'calendars')
                     field: calendar_id
+      - name: metrics
+        description: The pack's governed metrics (packs/<pack>/metrics.yaml), definitions resolved.
+        columns:
+          - name: metric_id
+            data_tests: [unique, not_null]
+          - name: definition
+            data_tests: [not_null]
 
   - name: ops
     schema: ops
@@ -760,3 +767,13 @@ sources:
             data_tests: [not_null]
           - name: synthetic
             description: true for a generated snapshot, false for a real export, NULL if not recorded.
+
+  - name: verification
+    schema: verification
+    description: >-
+      Written by the dbt project hooks (macros/trust_hooks.sql) on every run: results of
+      models and tests, and the project graph. Read by the trust receipts.
+    tables:
+      - name: run_results
+      - name: dbt_nodes
+      - name: dbt_edges

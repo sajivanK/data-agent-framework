@@ -8,6 +8,12 @@
 --                (clause 1.2), otherwise the location's calendar
 --   no pause     clock never stops for on-hold (clause 5.0; a test guards this)
 --
+-- Met or breached compares clock times with the deadline moment (M4.2 fix). Business
+-- positions are only used to find the deadline and to measure elapsed business time.
+-- Comparing positions would call a response at 18:00 "met" for a 17:00 deadline,
+-- because no business time passes after closing; sla.py and common SLA tools call it
+-- breached, and so do we.
+--
 -- Status per target, as of the snapshot time of the latest load (never the wall
 -- clock, so a synthetic or old snapshot is judged at its own moment):
 --   met / breached           the event happened, before or after the deadline
@@ -140,8 +146,8 @@ select
         when d.sla_policy_id is null then 'not_applicable'
         when d.status = 'cancelled' then 'excluded'
         when d.first_response_at is not null
-            then case when d.response_pos <= d.response_due_pos then 'met' else 'breached' end
-        when d.as_of_pos > d.response_due_pos then 'breached'
+            then case when d.first_response_at <= d.response_due_at then 'met' else 'breached' end
+        when d.as_of > d.response_due_at then 'breached'
         when d.response_due_pos - d.as_of_pos <= d.at_risk_threshold_s then 'at_risk'
         else 'on_track'
     end                                        as response_status,
@@ -155,8 +161,8 @@ select
         when d.sla_policy_id is null then 'not_applicable'
         when d.exclusion_reason is not null then 'excluded'
         when d.completed_at is not null
-            then case when d.resolution_pos <= d.resolution_due_pos then 'met' else 'breached' end
-        when d.as_of_pos > d.resolution_due_pos then 'breached'
+            then case when d.completed_at <= d.resolution_due_at then 'met' else 'breached' end
+        when d.as_of > d.resolution_due_at then 'breached'
         when d.resolution_due_pos - d.as_of_pos <= d.at_risk_threshold_s then 'at_risk'
         else 'on_track'
     end                                        as resolution_status,

@@ -1,23 +1,22 @@
 """Loading and validating deployment, connector and pack definitions.
 
-No database code here, so the export script can use it on the host
-with only PyYAML installed.
+Kept free of database code so that scripts/export_snapshot.py can use it on the
+host with only PyYAML installed.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-# The repo root, worked out from this file's location, so every path works
-# no matter which folder you run a command from.
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Allowed raw column types, and how Postgres reports each one back.
-# The loader (Step 8) uses the second value to detect if a table's shape changed.
+# Raw column types allowed in connector definitions, and how Postgres reports
+# them back through format_type(). Keeping the list short keeps the raw layer simple.
 RAW_TYPES = {
     "bigint": "bigint",
     "integer": "integer",
@@ -37,13 +36,11 @@ class ConfigError(Exception):
     """A definition file is missing, malformed or inconsistent."""
 
 
-# ---------- The objects the YAML files turn into ----------
-
 @dataclass(frozen=True)
 class Column:
     name: str
     type: str
-    expr: str | None = None     # SELECT expression on the source, if not just the name
+    expr: str | None = None
 
     @property
     def pg_type(self) -> str:
@@ -72,7 +69,7 @@ class Connector:
 
 @dataclass
 class Source:
-    key: str                     # e.g. "zammad", from deployment.yaml
+    key: str
     connector: Connector
     snapshot: dict[str, Any] = field(default_factory=dict)
 
@@ -85,7 +82,7 @@ class Source:
 class Deployment:
     name: str
     path: Path
-    raw: dict[str, Any]          # the full deployment.yaml, for settings and mappings
+    raw: dict[str, Any]
     sources: dict[str, Source]
 
     @property
@@ -98,19 +95,13 @@ class Deployment:
         return {"zammad_user_logins": ", ".join(sql_literal(v) for v in logins) or "NULL"}
 
 
-# ---------- Small SQL helpers ----------
-
 def sql_literal(value: str) -> str:
-    """'O'Brien' -> 'O''Brien'. A quote inside a value can never break the SQL."""
     return "'" + str(value).replace("'", "''") + "'"
 
 
 def quote_ident(name: str) -> str:
-    """A table or column name in double quotes, safe even for names like `type` or `from`."""
     return '"' + name.replace('"', '""') + '"'
 
-
-# ---------- Reading files ----------
 
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.is_file():
@@ -157,6 +148,50 @@ def load_pack(name: str) -> dict[str, Any]:
     return data
 
 
+METRIC_UNITS = {"count", "ratio", "usd", "chf", "minutes", "hours"}
+METRIC_SCOPES = {"sla", "work_orders", "automation"}
+
+
+def load_metrics(pack: str, settings: dict[str, Any]) -> list[dict[str, Any]]:
+    """The pack's governed metrics (packs/<pack>/metrics.yaml), definitions resolved.
+
+    A metric's definition is either its own text or the value of a deployment
+    setting (the contract's wording). A missing setting is a config error, so a
+    receipt can never show an empty definition.
+    """
+    path = REPO_ROOT / "packs" / pack / "metrics.yaml"
+    if not path.is_file():
+        return []
+    data = _read_yaml(path).get("metrics") or {}
+    out = []
+    for metric_id, m in data.items():
+        where = f"{path.name}: metric {metric_id}"
+        for key in ("version", "label", "unit", "model", "scope", "formula"):
+            if not m.get(key):
+                raise ConfigError(f"{where}: missing {key}")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", str(m["version"])):
+            raise ConfigError(f"{where}: version must look like 1.0.0")
+        if m["unit"] not in METRIC_UNITS:
+            raise ConfigError(f"{where}: unit must be one of {sorted(METRIC_UNITS)}")
+        if m["scope"] not in METRIC_SCOPES:
+            raise ConfigError(f"{where}: scope must be one of {sorted(METRIC_SCOPES)}")
+        if bool(m.get("definition")) == bool(m.get("definition_setting")):
+            raise ConfigError(f"{where}: give exactly one of definition, definition_setting")
+        definition = m.get("definition")
+        if m.get("definition_setting"):
+            definition = settings.get(m["definition_setting"])
+            if not definition:
+                raise ConfigError(f"{where}: deployment setting {m['definition_setting']!r} is missing")
+        out.append({"metric_id": metric_id, "version": str(m["version"]), "label": m["label"],
+                    "unit": m["unit"], "model": m["model"], "scope": m["scope"],
+                    "formula": " ".join(str(m["formula"]).split()),
+                    "definition": " ".join(str(definition).split()),
+                    "definition_source": (f"setting {m['definition_setting']}"
+                                          if m.get("definition_setting") else "metrics.yaml"),
+                    "caveats": [" ".join(str(c).split()) for c in (m.get("caveats") or [])]})
+    return out
+
+
 def load_deployment(name: str) -> Deployment:
     path = REPO_ROOT / "deployments" / name
     raw = _read_yaml(path / "deployment.yaml")
@@ -176,9 +211,9 @@ def load_deployment(name: str) -> Deployment:
 
 
 def _validate_deployment(dep: Deployment) -> None:
-    """Your Step 6 check, now built in: every mapping must point into the pack."""
     raw = dep.raw
-    values = load_pack(raw.get("pack", ""))["values"]
+    pack = load_pack(raw.get("pack", ""))
+    values = pack["values"]
 
     def check_in(kind: str, items: dict[str, Any], allowed_key: str) -> None:
         allowed = set(values[allowed_key])
@@ -203,14 +238,8 @@ def _validate_deployment(dep: Deployment) -> None:
             raise ConfigError(f"contract_calendars.{contract}: subdivision is required")
 
 
-# ---------- Building SQL ----------
-
 def build_export_query(table: Table, placeholders: dict[str, str]) -> str:
-    """The SELECT run on the source to produce one table's CSV.
-
-    ORDER BY the primary key: the same data always gives the same file,
-    so the checksum only changes when the data really changes.
-    """
+    """SELECT used on the source to produce the raw CSV for one table."""
     select = ", ".join(f"{c.expr or quote_ident(c.name)} AS {quote_ident(c.name)}" for c in table.columns)
     order = ", ".join(quote_ident(k) for k in table.primary_key)
     if table.source_query:
@@ -224,7 +253,6 @@ def build_export_query(table: Table, placeholders: dict[str, str]) -> str:
 
 
 def build_raw_ddl(schema: str, table: Table) -> str:
-    """CREATE TABLE for the raw copy (used by the loader in Step 8)."""
     cols = ",\n  ".join(f"{quote_ident(c.name)} {c.pg_type}" for c in table.columns)
     pk = ", ".join(quote_ident(k) for k in table.primary_key)
     return (f"CREATE TABLE IF NOT EXISTS {quote_ident(schema)}.{quote_ident(table.name)} (\n"

@@ -519,6 +519,26 @@ Reconciliation (two independent implementations must agree):
 
 Results are stored with timestamps. Trust receipts read the latest results for the tables an answer used.
 
+### 8.1 Trust receipts (M4.2)
+
+Every governed metric (`packs/fm/metrics.yaml`, loaded into `raw_config.metrics`) has a receipt in `verification.trust_receipts`. Answers quote its `summary` line, and the details on request.
+
+| Part | Where it comes from |
+|---|---|
+| what is measured | metric `definition` (or the contract wording from a deployment setting), `formula`, `version`, and the model's code checksum |
+| data | latest load: `data_as_of`, synthetic or real, `freshness` (stale after `freshness_max_age_hours`) |
+| checks | every test whose tested tables all feed the metric, found by walking the dbt graph from the metric's model; latest result of each (`trust_metric_tests` lists them) |
+| limits | `trust_coverage`: records resting on missing or guessed inputs (unknown senders, deleted agent runs, outcomes that differ from the help desk's deadline), plus the metric's fixed caveats |
+
+**Status:**
+- `blocked`: a guarding check failed, errored, was skipped or never ran; checks or tables have not been rebuilt since the latest load; or the metric's model or coverage is missing. The number must not be stated as fact.
+- `caveats`: the number stands, with the summary (synthetic or stale data, warnings, limits).
+- `ok`: nothing to add.
+
+**How results get into the database:** dbt project hooks (`macros/trust_hooks.sql`) write every model and test result (`verification.run_results`, history) and the project graph (`verification.dbt_nodes`, `verification.dbt_edges`) on every run.
+
+**Why the receipt survives a failed run:** dbt drops a rebuilt table or view with CASCADE. The receipt view therefore reads only objects dbt never drops: config, `ops.load_runs`, the hook tables, and `trust_coverage`, which is incremental (emptied and refilled). Each coverage row names its load, so counts left from an older load block the receipt.
+
 ## 9. Derived models
 
 `fct_work_order_sla` (definition as in v0.1, using the effective calendar from 5.9), `dim_business_intervals`, `dim_date`, `fct_work_orders_daily`, `fct_status_durations`, `fct_queue_durations` (time in Inbox, Dispatch, Needs Review).
@@ -595,6 +615,12 @@ Agreed 2026-12-03 (M4.1, after the help desk's dispatch-workflow and calendar-an
 - **Override history**: `contract_calendar_overrides.created_at` dates additions only (help desk migration 009); a changed or removed day leaves no record.
 - **Unknown senders** (first live export with 38 tickets): a ticket with no Zammad organization has no client, contract or SLA policy; its SLA status is `not_applicable`. Client, contract and SLA policy are required only when the ticket has an organization (`work_orders.source_organization_id`); the warning `work_orders_without_client` lists the rest. The generator never produced this case (generator sync).
 - **Cross-check needs the same urgency**: `sla_engine_matches_agent_sla_py` compares only work orders whose priority comes from the agent's run. Without the run (deleted by a demo reset), the priority falls back to Zammad's, which has no emergency; live tickets 54074, 54084, 54087, 54091 and 54098 were emergencies judged as p2. They are listed by the warning `sla_fallback_priority_disagrees_with_agent`, and their SLA results count as uncertain in trust receipts (M4.2).
+
+Agreed 2026-12-03 (M4.2, trust receipts):
+- **Met or breached by clock time** (fix to M3): a response or completion counts as met when it happens at or before the deadline moment. M3 compared business-time positions, which called a response at 18:00 "met" for a 17:00 deadline, because no business time passes after closing. Synthetic data had no such case (the generator acts inside business hours), but live dispatchers answer in the evening. SLA metrics went to version 1.1.0; the test `sla_met_means_by_the_deadline` guards the rule.
+- **Which checks guard a metric**: a test counts for a metric only when every table it tests feeds the metric (from the dbt graph). A broken contract canton blocks the SLA and work order metrics, not the automation metrics.
+- **Deadline differs vs outcome differs**: a deadline that moved without changing met or breached is context; a changed outcome is a limit shown on the receipt.
+- **Metric versions**: minor version for a formula change, major for a change of meaning; never reused.
 
 ## 12. Demo data (M1)
 

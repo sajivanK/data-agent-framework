@@ -31,6 +31,8 @@ settings:
   currency: CHF
   timezone: Europe/Zurich
   at_risk_threshold_min: "120"
+  # Trust receipts call real data stale when the export is older than this.
+  freshness_max_age_hours: "26"
   technicians_internal_by_default: "true"
   # SLA definitions from clause 5.0 of the contracts (identical in all three).
   # Shown in trust receipts, so users see exactly what was measured.

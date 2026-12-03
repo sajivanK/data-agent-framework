@@ -23,6 +23,18 @@ models:
     marts:
       +schema: marts
       +materialized: table
+    # Trust receipts (M4.2): views, so they always show the latest test results,
+    # including the results the on-run-end hook writes after the tests of this run.
+    trust:
+      +schema: verification
+      +materialized: view
+
+# Every run records its results and the project graph in the verification schema
+# (macros/trust_hooks.sql). Trust receipts read them.
+on-run-start:
+  - "{{ trust_setup() }}"
+on-run-end:
+  - "{{ trust_record_run(results) }}"
 
 # Test results are stored in the verification schema. The verification engine
 # (M4) builds trust receipts from these tables.

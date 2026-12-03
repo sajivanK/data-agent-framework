@@ -1,0 +1,100 @@
+# FM pack: the governed metrics. Every answer about one of these quotes its trust
+# receipt (verification.trust_receipts): definition, version, data freshness, the
+# tests that guard the tables it reads, and how many records rest on guessed inputs.
+#
+# Fields
+#   version             bump the minor version when the formula changes, the major
+#                       version when the meaning changes; never reuse a version
+#   model               the dbt model the metric reads; tests on it and on everything
+#                       upstream of it (found from the dbt graph) count for the receipt
+#   scope               which coverage counts apply (trust_coverage: sla, work_orders, automation)
+#   formula             how it is computed, in words a reader can check
+#   definition          what is measured, or definition_setting: a deployment setting
+#                       that holds the contract's own wording (SLA clauses)
+#   caveats             known limits that always apply, shown on every receipt
+
+metrics:
+  work_orders_created:
+    version: "1.0.0"
+    label: Work orders created
+    unit: count
+    model: work_orders
+    scope: work_orders
+    formula: Number of work orders by creation time (Swiss time), cancelled duplicates included.
+    definition: A work order is one service request ticket in the help desk.
+
+  open_work_orders:
+    version: "1.0.0"
+    label: Open work orders
+    unit: count
+    model: work_orders
+    scope: work_orders
+    formula: Work orders not completed, closed or cancelled at the data's as-of time.
+    definition: Open means work is still to be done (new, assigned, in progress or on hold).
+
+  sla_response_met_rate:
+    version: "1.1.0"
+    label: Response SLA met rate
+    unit: ratio
+    model: fct_work_order_sla
+    scope: sla
+    formula: >-
+      met / (met + breached) of response_status. Open requests count once their
+      deadline has passed. Cancelled duplicates and requests without a contract are left out.
+      Met means the first public reply came at or before the deadline moment (1.1.0:
+      clock time, also outside business hours).
+    definition_setting: sla_response_definition
+
+  sla_resolution_met_rate:
+    version: "1.1.0"
+    label: Resolution SLA met rate
+    unit: ratio
+    model: fct_work_order_sla
+    scope: sla
+    formula: >-
+      met / (met + breached) of resolution_status. Completion after the last reopen counts.
+      Cancelled duplicates, requests rejected by a dispatcher and requests without a
+      contract are left out (1.1.0: clock time against the deadline moment).
+    definition_setting: sla_resolution_definition
+
+  sla_at_risk_open:
+    version: "1.0.0"
+    label: Open requests at risk of an SLA breach
+    unit: count
+    model: fct_work_order_sla
+    scope: sla
+    formula: >-
+      Open requests whose response or resolution deadline is less than the at-risk
+      threshold away in business time (deployment setting at_risk_threshold_min).
+    definition: At risk means still open with little business time left before a deadline.
+
+  reopen_rate:
+    version: "1.0.0"
+    label: Reopen rate
+    unit: ratio
+    model: work_orders
+    scope: work_orders
+    formula: Completed or closed work orders reopened at least once / all completed or closed work orders.
+    definition: A reopen is the tenant writing again after the work was reported done.
+
+  automation_escalation_rate:
+    version: "1.0.0"
+    label: Share of requests escalated by the agent
+    unit: ratio
+    model: automation_runs
+    scope: automation
+    formula: Agent runs that needed a human (decision escalated) / all agent runs.
+    definition: The service agent handles a request alone or escalates it to a dispatcher.
+
+  automation_cost:
+    version: "1.0.0"
+    label: Agent model cost
+    unit: usd
+    model: automation_runs
+    scope: automation
+    formula: Sum of the model cost of all extractions of the runs, in USD.
+    definition: What the language model calls of the service agent cost.
+    caveats:
+      - >-
+        Before 2026-12-03 the help desk logged failed model calls without cost, so
+        older runs with retries are slightly understated.

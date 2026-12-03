@@ -2,15 +2,17 @@
 
 dbt reads mappings from these tables, so the SQL models stay identical across
 deployments. Tables are created once and truncated on every load, so dbt views
-built on them are never dropped.
+that depend on them are never dropped.
 """
 
 from __future__ import annotations
 
+import json
+
 import psycopg
 
 from core.calendars import build_calendars, calendar_id_for, calendar_rows
-from core.definitions import Deployment, load_pack
+from core.definitions import Deployment, load_metrics, load_pack
 
 CONFIG_DDL = [
     """CREATE TABLE IF NOT EXISTS raw_config.deployment_info (
@@ -41,11 +43,16 @@ CONFIG_DDL = [
     """CREATE TABLE IF NOT EXISTS raw_config.calendar_holidays (
          calendar_id text NOT NULL, holiday_date date NOT NULL, name text NOT NULL,
          PRIMARY KEY (calendar_id, holiday_date))""",
+    """CREATE TABLE IF NOT EXISTS raw_config.metrics (
+         metric_id text PRIMARY KEY, version text NOT NULL, label text NOT NULL,
+         unit text NOT NULL, model text NOT NULL, scope text NOT NULL, formula text NOT NULL,
+         definition text NOT NULL, definition_source text NOT NULL, caveats jsonb NOT NULL)""",
 ]
 
 TABLES_IN_LOAD_ORDER = [
     "deployment_info", "pack_values", "settings", "capabilities", "priority_map", "status_map",
     "category_map", "zammad_users", "contract_calendars", "calendars", "calendar_holidays",
+    "metrics",
 ]
 
 
@@ -90,9 +97,8 @@ def load_config(conn: psycopg.Connection, dep: Deployment) -> dict[str, int]:
                 [(num, calendar_id_for(cal_cfg["id_prefix"], c["subdivision"]), c["subdivision"],
                   c.get("clause_ref")) for num, c in contract_cals.items()])
 
-        # Cantons: every one named by a contract, plus those the query finds
-        # (building cantons). The raw tables were loaded earlier in this same
-        # transaction, so the query already sees the new data.
+        # Subdivisions: every one named by a contract, plus those found by the
+        # configured query (e.g. building cantons, already loaded into raw_*).
         subdivisions = {c["subdivision"] for c in contract_cals.values()}
         if cal_cfg.get("subdivisions_query"):
             cur.execute(cal_cfg["subdivisions_query"])
@@ -101,6 +107,14 @@ def load_config(conn: psycopg.Connection, dep: Deployment) -> dict[str, int]:
         _insert(cur, "calendars", ["calendar_id", "name", "timezone", "country", "subdivision",
                                    "business_hours", "generated_by"], cal_rows)
         _insert(cur, "calendar_holidays", ["calendar_id", "holiday_date", "name"], hol_rows)
+
+        # Governed metrics of the pack (trust receipts), definitions resolved from settings.
+        metrics = load_metrics(pack["pack"], {k: str(v) for k, v in (raw.get("settings") or {}).items()})
+        _insert(cur, "metrics", ["metric_id", "version", "label", "unit", "model", "scope", "formula",
+                                 "definition", "definition_source", "caveats"],
+                [(m["metric_id"], m["version"], m["label"], m["unit"], m["model"], m["scope"],
+                  m["formula"], m["definition"], m["definition_source"], json.dumps(m["caveats"]))
+                 for m in metrics])
 
         counts = {}
         for t in TABLES_IN_LOAD_ORDER:

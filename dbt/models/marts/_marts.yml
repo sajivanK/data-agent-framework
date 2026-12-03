@@ -35,6 +35,17 @@ models:
           arguments:
             expression: "sla_policy_id is null or (response_due_at is not null and resolution_due_at is not null)"
       - expression_is_true:
+          name: sla_met_means_by_the_deadline
+          description: >-
+            Met and breached follow clock time against the deadline moment, also outside
+            business hours (a 18:00 response to a 17:00 deadline is breached).
+          arguments:
+            expression: >-
+              (response_status <> 'met' or first_response_at <= response_due_at)
+              and (response_status <> 'breached' or coalesce(first_response_at, as_of) > response_due_at)
+              and (resolution_status <> 'met' or completed_at <= resolution_due_at)
+              and (resolution_status <> 'breached' or coalesce(completed_at, as_of) > resolution_due_at)
+      - expression_is_true:
           name: sla_resolution_due_not_before_response_due
           arguments: {expression: "resolution_due_at is null or resolution_due_at >= response_due_at"}
     columns:

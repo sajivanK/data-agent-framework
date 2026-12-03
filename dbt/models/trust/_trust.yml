@@ -1,0 +1,42 @@
+# Trust receipts (M4.2, SPEC section 8.1). What every answer can honestly say about itself.
+version: 2
+
+models:
+  - name: trust_receipts
+    description: >-
+      One row per governed metric (packs/<pack>/metrics.yaml): definition and version,
+      data freshness and whether it is synthetic, the checks that guard the metric and
+      their latest results, and how many records rest on missing or guessed inputs.
+      status: blocked (do not state the number as fact), caveats (state it with the
+      summary), ok. Answers quote summary and, on request, the details.
+    columns:
+      - name: metric_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['ok', 'caveats', 'blocked']
+      - name: summary
+        description: One line to show under any answer about the metric.
+      - name: blocking_reasons
+        description: Why the status is blocked (empty otherwise).
+      - name: limits
+        description: Coverage items that apply (is_caveat and records > 0), as JSON.
+      - name: known_limits
+        description: Limits that always apply to the metric (metrics.yaml caveats).
+
+  - name: trust_metric_tests
+    description: >-
+      Every check that guards a metric (tests on its model and on everything upstream,
+      found from the dbt graph), with its latest result. The drill-down behind a receipt.
+
+  - name: trust_coverage
+    description: >-
+      Per scope (sla, work_orders, automation): how many records answers rest on, and
+      how many of them rest on missing or guessed inputs (is_caveat).
+    columns:
+      - name: scope
+        data_tests: [not_null]
+      - name: records
+        data_tests: [not_null]
