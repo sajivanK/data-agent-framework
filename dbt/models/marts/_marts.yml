@@ -76,3 +76,43 @@ models:
                 values: ['24x7', 'reported_canton_with_overrides', 'reported_canton', 'building_canton']
               config:
                 where: "sla_policy_id is not null"
+
+  - name: metric_work_orders
+    description: >-
+      One row per work order with every dimension the governed metrics filter or group
+      by (M5 semantic layer). The query engine reads only this table and
+      metric_automation_runs, never joins.
+    data_tests:
+      - expression_is_true:
+          name: metric_work_orders_cover_every_work_order
+          arguments:
+            expression: "(select count(*) from {{ ref('work_orders') }}) = (select count(*) from {{ ref('metric_work_orders') }})"
+      - expression_is_true:
+          name: metric_work_orders_have_a_client_when_known
+          description: Only unknown senders (no Zammad organization) lack a client.
+          arguments:
+            expression: "client_code is not null or work_order_id in (select work_order_id from {{ ref('work_orders') }} where source_organization_id is null)"
+    columns:
+      - name: work_order_id
+        data_tests: [unique, not_null]
+      - name: created_at
+        data_tests: [not_null]
+      - name: lifecycle
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['open', 'finished', 'cancelled']
+
+  - name: metric_automation_runs
+    description: One row per agent run with the dimensions of its work order (M5 semantic layer).
+    data_tests:
+      - expression_is_true:
+          name: metric_automation_runs_cover_every_run
+          arguments:
+            expression: "(select count(*) from {{ ref('automation_runs') }}) = (select count(*) from {{ ref('metric_automation_runs') }})"
+    columns:
+      - name: run_id
+        data_tests: [unique, not_null]
+      - name: started_at
+        data_tests: [not_null]

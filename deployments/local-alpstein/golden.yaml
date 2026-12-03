@@ -1,0 +1,237 @@
+# Golden questions for this deployment (M5). Each one is a question a person would
+# ask, the tool call that answers it, and how we know the answer is right.
+#
+#   question   in plain words, for the model evaluation in M5.3
+#   call       the get_metric call (metric, filters, period, group_by)
+#   oracle     an independent SQL that computes the expected answer straight from
+#              the canonical tables with its own joins, never through the metric
+#              tables or the engine. It returns one row per group, ordered like the
+#              engine (group values ascending), with the group values first, then
+#              value, then based_on.
+#   expect     other things that must hold: the resolved filter values, the period,
+#              an error code. A case whose oracle finds no records fails, because
+#              0 = 0 proves nothing; set allow_empty: true where empty is the point.
+#
+# Run: python -m core.cli golden --deployment local-alpstein
+# Written for the synthetic snapshot (data as of 2026-12-01 00:00 Swiss time);
+# the oracles also hold on any other data, the expected periods need that as-of date.
+
+cases:
+  - id: volume_2026
+    question: How many service requests did we receive in 2026?
+    call: {metric: work_orders_created, period: "2026"}
+    oracle: |
+      select count(*), count(*) from canonical.work_orders
+      where (created_at at time zone 'Europe/Zurich') >= '2026-01-01'
+        and (created_at at time zone 'Europe/Zurich') < '2027-01-01'
+
+  - id: volume_by_month
+    question: Show me the number of requests per month this year.
+    call: {metric: work_orders_created, period: this_year, group_by: [month]}
+    expect: {period: ["2026-01-01", "2026-12-31"]}
+    oracle: |
+      select to_char(created_at at time zone 'Europe/Zurich', 'YYYY-MM') m, count(*), count(*)
+      from canonical.work_orders
+      where extract(year from created_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1
+
+  - id: volume_zug_q3
+    question: How many requests came in from the Zug buildings in Q3?
+    call: {metric: work_orders_created, filters: {client: Zug}, period: 2026-Q3}
+    expect: {filters: {client: [BERGTAL]}}
+    oracle: |
+      select count(*), count(*) from canonical.work_orders w
+      join canonical.clients c on c.client_id = w.client_id
+      where c.code = 'BERGTAL'
+        and (w.created_at at time zone 'Europe/Zurich') >= '2026-07-01'
+        and (w.created_at at time zone 'Europe/Zurich') < '2026-10-01'
+
+  - id: volume_by_category_last_quarter
+    question: Which kinds of problems did we get last quarter?
+    call: {metric: work_orders_created, period: last_quarter, group_by: [category]}
+    expect: {period: ["2026-07-01", "2026-09-30"]}
+    oracle: |
+      select category, count(*), count(*) from canonical.work_orders
+      where (created_at at time zone 'Europe/Zurich') >= '2026-07-01'
+        and (created_at at time zone 'Europe/Zurich') < '2026-10-01'
+      group by 1 order by 1
+
+  - id: volume_by_week_october
+    question: Requests per week in October?
+    call: {metric: work_orders_created, period: 2026-10, group_by: [week]}
+    oracle: |
+      select to_char(date_trunc('week', created_at at time zone 'Europe/Zurich'), 'IYYY-"W"IW'), count(*), count(*)
+      from canonical.work_orders
+      where (created_at at time zone 'Europe/Zurich') >= '2026-10-01'
+        and (created_at at time zone 'Europe/Zurich') < '2026-11-01'
+      group by 1 order by 1
+
+  - id: response_rate_2026
+    question: What share of requests got their first response within the SLA in 2026?
+    call: {metric: sla_response_met_rate, period: "2026"}
+    oracle: |
+      select avg((f.response_status = 'met')::int)::numeric, count(*)
+      from marts.fct_work_order_sla f
+      where f.response_status in ('met', 'breached')
+        and (f.started_at at time zone 'Europe/Zurich') >= '2026-01-01'
+        and (f.started_at at time zone 'Europe/Zurich') < '2027-01-01'
+
+  - id: response_rate_zug_by_month
+    question: Is Zug getting better or worse on response times, month by month?
+    call: {metric: sla_response_met_rate, filters: {client: Zug}, period: "2026", group_by: [month]}
+    expect: {filters: {client: [BERGTAL]}}
+    oracle: |
+      select to_char(f.started_at at time zone 'Europe/Zurich', 'YYYY-MM'),
+             avg((f.response_status = 'met')::int)::numeric, count(*)
+      from marts.fct_work_order_sla f
+      join canonical.work_orders w on w.work_order_id = f.work_order_id
+      join canonical.clients c on c.client_id = w.client_id
+      where c.code = 'BERGTAL' and f.response_status in ('met', 'breached')
+        and extract(year from f.started_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1
+
+  - id: resolution_rate_by_client
+    question: Compare the resolution SLA of our three clients this year.
+    call: {metric: sla_resolution_met_rate, period: this_year, group_by: [client]}
+    oracle: |
+      select c.code, avg((f.resolution_status = 'met')::int)::numeric, count(*)
+      from marts.fct_work_order_sla f
+      join canonical.work_orders w on w.work_order_id = f.work_order_id
+      join canonical.clients c on c.client_id = w.client_id
+      where f.resolution_status in ('met', 'breached')
+        and extract(year from f.started_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1
+
+  - id: resolution_heating_by_quarter
+    question: How did we do on fixing Heizung problems in time, per quarter?
+    call: {metric: sla_resolution_met_rate, filters: {category: Heizung}, period: "2026", group_by: [quarter]}
+    expect: {filters: {category: [hvac]}}
+    oracle: |
+      select to_char(f.started_at at time zone 'Europe/Zurich', 'YYYY-"Q"Q'),
+             avg((f.resolution_status = 'met')::int)::numeric, count(*)
+      from marts.fct_work_order_sla f
+      join canonical.work_orders w on w.work_order_id = f.work_order_id
+      where w.category = 'hvac' and f.resolution_status in ('met', 'breached')
+        and extract(year from f.started_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1
+
+  - id: response_emergencies_by_contract
+    question: Did we respond to emergencies in time, per contract?
+    call: {metric: sla_response_met_rate, filters: {priority: emergency}, group_by: [contract]}
+    expect: {filters: {priority: [p1]}}
+    oracle: |
+      select k.contract_number, avg((f.response_status = 'met')::int)::numeric, count(*)
+      from marts.fct_work_order_sla f
+      join canonical.work_orders w on w.work_order_id = f.work_order_id
+      join canonical.contracts k on k.contract_id = w.contract_id
+      where w.priority = 'p1' and f.response_status in ('met', 'breached')
+      group by 1 order by 1
+
+  - id: reopen_by_subcategory
+    question: Which types of jobs come back most often after we fixed them?
+    call: {metric: reopen_rate, period: "2026", group_by: [subcategory]}
+    oracle: |
+      select nullif(w.source_category, ''), avg((w.reopen_count > 0)::int)::numeric, count(*)
+      from canonical.work_orders w
+      where w.status in ('completed', 'closed')
+        and extract(year from w.created_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1 nulls last
+
+  - id: reopen_one_building
+    question: What is the reopen rate at SEE12?
+    call: {metric: reopen_rate, filters: {building: SEE12}}
+    oracle: |
+      select avg((w.reopen_count > 0)::int)::numeric, count(*)
+      from canonical.work_orders w
+      join canonical.locations l on l.location_id = w.location_id
+      left join canonical.locations p on p.location_id = l.parent_location_id
+      where coalesce(p.code, l.code) = 'SEE12' and w.status in ('completed', 'closed')
+
+  - id: open_now
+    question: How many requests are open right now?
+    call: {metric: open_work_orders}
+    oracle: |
+      select count(*), count(*) from canonical.work_orders
+      where status not in ('completed', 'closed', 'cancelled')
+
+  - id: open_by_client
+    question: Open requests per client?
+    call: {metric: open_work_orders, group_by: [client]}
+    oracle: |
+      select c.code, count(*), count(*) from canonical.work_orders w
+      left join canonical.clients c on c.client_id = w.client_id
+      where w.status not in ('completed', 'closed', 'cancelled')
+      group by 1 order by 1 nulls last
+
+  - id: at_risk_now
+    question: How many open requests are about to breach their SLA?
+    call: {metric: sla_at_risk_open}
+    # The synthetic snapshot (midnight, 2026-12-01) has no open request within the
+    # at-risk threshold, so the honest answer is 0 and this case checks only that the
+    # engine and the oracle agree on it. The at-risk metric has no non-empty golden
+    # coverage until the data has an at-risk request.
+    allow_empty: true
+    oracle: |
+      select count(*), count(*) from marts.fct_work_order_sla
+      where response_status = 'at_risk' or resolution_status = 'at_risk'
+
+  - id: escalation_by_contract
+    question: How often does the agent hand a request to a human, per contract?
+    call: {metric: automation_escalation_rate, period: "2026", group_by: [contract]}
+    oracle: |
+      select k.contract_number, avg(r.needed_human::int)::numeric, count(*)
+      from canonical.automation_runs r
+      join canonical.work_orders w on w.work_order_id = r.work_order_id
+      left join canonical.contracts k on k.contract_id = w.contract_id
+      where extract(year from r.started_at at time zone 'Europe/Zurich') = 2026
+      group by 1 order by 1 nulls last
+
+  - id: escalation_last_month
+    question: What was the escalation rate last month?
+    call: {metric: automation_escalation_rate, period: last_month}
+    expect: {period: ["2026-11-01", "2026-11-30"]}
+    oracle: |
+      select avg(needed_human::int)::numeric, count(*) from canonical.automation_runs
+      where (started_at at time zone 'Europe/Zurich') >= '2026-11-01'
+        and (started_at at time zone 'Europe/Zurich') < '2026-12-01'
+
+  - id: cost_spring_by_month
+    question: What did the agent's AI calls cost per month from March to May?
+    call: {metric: automation_cost, period: "2026-03..2026-05", group_by: [month]}
+    expect: {period: ["2026-03-01", "2026-05-31"]}
+    oracle: |
+      select to_char(started_at at time zone 'Europe/Zurich', 'YYYY-MM'), coalesce(sum(cost), 0), count(*)
+      from canonical.automation_runs
+      where (started_at at time zone 'Europe/Zurich') >= '2026-03-01'
+        and (started_at at time zone 'Europe/Zurich') < '2026-06-01'
+      group by 1 order by 1
+
+  - id: limits_unknown_senders
+    question: How many requests did we get in 2026, and how many of them can we not attribute to a client?
+    call: {metric: work_orders_created, period: "2026"}
+    expect:
+      limits:
+        without_client: |
+          select count(*) from canonical.work_orders
+          where client_id is null
+            and extract(year from created_at at time zone 'Europe/Zurich') = 2026
+
+  - id: error_unknown_metric
+    question: What is our customer satisfaction score?
+    call: {metric: customer satisfaction}
+    expect: {error: unknown_metric}
+
+  - id: error_snapshot_with_period
+    question: How many requests were open in March?
+    call: {metric: open_work_orders, period: 2026-03}
+    expect: {error: period_not_applicable}
+
+  - id: error_unknown_client
+    question: What is the response SLA for Migros?
+    call: {metric: sla_response_met_rate, filters: {client: Migros}}
+    expect: {error: unknown_value}
+
+  - id: error_unknown_grouping
+    question: Reopen rate per technician?
+    call: {metric: reopen_rate, group_by: [technician]}
+    expect: {error: unknown_dimension}

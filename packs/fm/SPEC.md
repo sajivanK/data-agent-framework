@@ -543,6 +543,24 @@ Every governed metric (`packs/fm/metrics.yaml`, loaded into `raw_config.metrics`
 
 `fct_work_order_sla` (definition as in v0.1, using the effective calendar from 5.9), `dim_business_intervals`, `dim_date`, `fct_work_orders_daily`, `fct_status_durations`, `fct_queue_durations` (time in Inbox, Dispatch, Needs Review).
 
+### 9.1 Semantic layer (M5)
+
+Questions are answered by **governed metrics**, never by SQL a model writes. The model calls `get_metric(metric, filters, period, group_by)`; `core/semantic` checks every part against the catalog, resolves the user's words to values in the data, assembles SQL from reviewed parts only and returns the numbers with the metric's trust receipt.
+
+| Part | Where |
+|---|---|
+| metric tables | `marts.metric_work_orders`, `marts.metric_automation_runs`: one row per work order or agent run with every dimension already joined. All joins live in dbt, under tests; the engine never joins. |
+| metric SQL parts | `packs/fm/metrics.yaml`: per metric a `population` (which records the number rests on), and a `numerator` (ratio) or a `value`. Per table the dimensions and the limits counted inside each selection. |
+| vocabulary | `packs/fm/vocabulary.yaml` (pack words in English and German: categories, priorities, metric names), `deployments/<name>/vocabulary.yaml` (client nicknames, keyed by client code) |
+| periods | absolute (2026, 2026-Q3, 2026-10, 2026-W14, ranges) or relative (last_month, last_quarter, ...), counted from the data's as-of date, never the wall clock |
+| golden questions | `deployments/<name>/golden.yaml`, run by `python -m core.cli golden`: each case is checked against an independent oracle query on the canonical tables |
+
+Rules:
+- Only catalog parts (relations, columns, expressions from the reviewed YAML) and time grains enter SQL text. Filter values and dates are always query parameters.
+- A snapshot metric (open requests, at risk) takes no period. A flow metric counts records by the table's time column (creation time for work orders), in Swiss time.
+- Every answer states the resolved filters and period, the count it rests on (`based_on`), a small-sample flag below `min_sample` (20), and the limits inside its own selection (for example guessed priorities among exactly these requests).
+- A blocked receipt withholds the values. A metric version in `metrics.yaml` that differs from the loaded config is refused (reload and rebuild).
+
 ## 10. Capability flags for `local-alpstein`
 
 ```yaml
@@ -621,6 +639,12 @@ Agreed 2026-12-03 (M4.2, trust receipts):
 - **Which checks guard a metric**: a test counts for a metric only when every table it tests feeds the metric (from the dbt graph). A broken contract canton blocks the SLA and work order metrics, not the automation metrics.
 - **Deadline differs vs outcome differs**: a deadline that moved without changing met or breached is context; a changed outcome is a limit shown on the receipt.
 - **Metric versions**: minor version for a formula change, major for a change of meaning; never reused.
+
+Agreed 2026-12-03 (M5.1, semantic layer):
+- **Governed metrics, not model-written SQL**: the model chooses a metric, filters, a period and a grouping; tested SQL parts compute the number. Free SQL may come later as a separate tier, labelled as unverified.
+- **Populations**: each metric names the records it rests on, so its count and the limits are counted on exactly those records.
+- **Categories**: `category` is the canonical, coarse one (hvac); `subcategory` is the help desk's detailed one (heating).
+- **Vocabulary keyed by codes**: client nicknames attach to client codes (SEE, BTW, RHP), not names, so the same file works on real and synthetic data; the golden run fails on a code that is not in the data.
 
 ## 12. Demo data (M1)
 

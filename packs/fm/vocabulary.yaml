@@ -1,0 +1,51 @@
+# FM pack vocabulary: the words people use, mapped to canonical values. The same for
+# every FM deployment; client and building nicknames are per deployment
+# (deployments/<name>/vocabulary.yaml).
+#
+# Matching ignores case, accents (Lüftung = luftung) and the difference between
+# spaces, hyphens and underscores. Canonical values and labels from the data always
+# match too; these lists only add what people say instead.
+
+metrics:
+  work_orders_created: [requests, tickets, jobs, work orders, Meldungen, Auftraege, volume, how many requests]
+  open_work_orders: [open requests, open tickets, backlog, open jobs, offene Meldungen]
+  sla_response_met_rate: [response sla, response time sla, reaction time, Reaktionszeit, first response, response compliance]
+  sla_resolution_met_rate: [resolution sla, resolution time sla, fix time, Behebungszeit, resolution compliance]
+  sla_at_risk_open: [at risk, sla at risk, about to breach, about to be late]
+  reopen_rate: [reopens, reopened, first time fix, came back, wieder geoeffnet]
+  automation_escalation_rate: [escalation rate, escalations, needs human, human review rate, agent escalations]
+  automation_cost: [ai cost, agent cost, model cost, llm cost, token cost]
+
+values:
+  category:
+    hvac: [heating, Heizung, ventilation, Lueftung, air conditioning, Klima, HLK]
+    plumbing: [water, Wasser, Sanitaer, leak, Leck, pipes, plumbing water]
+    lifts: [lift, elevator, elevators, Aufzug, Lift]
+    electrical: [electricity, Elektro, Strom, power, lighting, Licht]
+    building_fabric: [structure, structural, doors, locks, Tueren, windows, Fenster, Gebaeudehuelle]
+    cleaning: [Reinigung]
+    pest_control: [pests, Schaedlinge, Schaedlingsbekaempfung]
+    other: [miscellaneous, Sonstiges, appliances]
+  subcategory:
+    heating: [Heizung, radiator, Heizkoerper]
+    plumbing_water: [plumbing, water, Wasser, Sanitaer, leak]
+    elevator: [lift, Aufzug]
+    doors_locks: [doors, locks, Tueren, Schloesser]
+    ventilation: [Lueftung]
+    appliances: [Geraete, Haushaltgeraete]
+    pest_control: [pests, Schaedlinge]
+    structural: [structure]
+    electrical: [Elektro, Strom]
+    cleaning: [Reinigung]
+  priority:
+    p1: [emergency, emergencies, Notfall, urgent, dringend, critical]
+    p2: [high, hoch]
+    p3: [normal, medium, mittel]
+    p4: [low, niedrig]
+  lifecycle:
+    open: [offen, pending, active, unresolved, ongoing]
+    finished: [done, erledigt, completed, closed, resolved, abgeschlossen]
+    cancelled: [storniert, duplicate, duplicates, merged]
+  decision:
+    escalated: [needs human, human review, eskaliert]
+    routine: [automatic, automated, handled by the agent]

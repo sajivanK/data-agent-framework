@@ -1,0 +1,9 @@
+# Nicknames of this deployment's clients, keyed by the client code in the data
+# (canonical.clients.code). Client names and contract numbers match on their own;
+# these add what people say instead. A key that is not in the data is reported by
+# `python -m core.cli golden`.
+values:
+  client:
+    SEEBLICK: [Lucerne, Luzern, premium contract]
+    BERGTAL: [Zug, standard contract]
+    RHEINPARK: [Basel, basic contract]

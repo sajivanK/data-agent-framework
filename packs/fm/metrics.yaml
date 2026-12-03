@@ -12,6 +12,65 @@
 #   definition          what is measured, or definition_setting: a deployment setting
 #                       that holds the contract's own wording (SLA clauses)
 #   caveats             known limits that always apply, shown on every receipt
+#   query               how the semantic layer (core/semantic) computes it (M5):
+#     table             a key of `tables` below
+#     kind              flow: counted over a period of the table's time column;
+#                       snapshot: the state at the data's as-of time (no period)
+#     population        which records the number rests on (a SQL condition). based_on
+#                       is their count, and every limit is counted among them
+#     numerator         for a ratio: an aggregate over the population; the value is
+#                       numerator / based_on
+#     value             for anything else: one aggregate over the population
+#
+# The engine only ever puts these reviewed expressions, the dimension columns below
+# and the time grains into SQL. Every value a user gives (a client, a date) is a
+# query parameter, never SQL text.
+
+settings:
+  min_sample: 20          # results resting on fewer records are flagged small_sample
+  max_groups: 60          # a grouped answer never returns more rows than this
+
+tables:
+  work_orders:
+    relation: marts.metric_work_orders
+    time_column: created_at
+    dimensions: [client, contract, building, region, category, subcategory, priority, lifecycle]
+    # Counted inside every query's selection and returned with the answer.
+    limits:
+      guessed_priority:
+        label: requests with a fallback priority (no agent run left)
+        condition: "priority_source <> 'automation'"
+      without_building:
+        label: requests without a resolved building
+        condition: "building_code is null and lifecycle <> 'cancelled'"
+      without_client:
+        label: requests from unknown senders (no client, no contract)
+        condition: "client_code is null"
+  automation_runs:
+    relation: marts.metric_automation_runs
+    time_column: started_at
+    dimensions: [client, contract, building, region, category, subcategory, priority, decision]
+    limits:
+      runs_with_error:
+        label: agent runs that ended with an error
+        condition: "has_error"
+
+# What a user can filter and group by. column: the value filtered on and returned;
+# label_column: a readable name returned next to it. Values are resolved against the
+# data and the vocabulary (packs/fm/vocabulary.yaml, deployments/<name>/vocabulary.yaml).
+dimensions:
+  client:      {column: client_code, label_column: client_name, description: "The property company (client)"}
+  contract:    {column: contract_number, label_column: contract_tier, description: "The service contract, e.g. AFS-2026-002"}
+  building:    {column: building_code, label_column: building_name, description: "The building, e.g. SEE12"}
+  region:      {column: region, description: "The service region of the building"}
+  category:    {column: category, description: "Canonical category (coarse): hvac, plumbing, lifts, ..."}
+  subcategory: {column: subcategory, description: "The help desk's detailed category: heating, elevator, plumbing_water, ..."}
+  priority:    {column: priority, description: "p1 emergency, p2 high, p3 normal, p4 low"}
+  lifecycle:   {column: lifecycle, description: "open, finished or cancelled"}
+  decision:    {column: decision, description: "What the agent decided: routine or escalated"}
+
+# Time grains for group_by, in Swiss time, on the table's time column.
+time_grains: [day, week, month, quarter, year]
 
 metrics:
   work_orders_created:
@@ -22,6 +81,11 @@ metrics:
     scope: work_orders
     formula: Number of work orders by creation time (Swiss time), cancelled duplicates included.
     definition: A work order is one service request ticket in the help desk.
+    query:
+      table: work_orders
+      kind: flow
+      population: "true"
+      value: "count(*)"
 
   open_work_orders:
     version: "1.0.0"
@@ -31,6 +95,11 @@ metrics:
     scope: work_orders
     formula: Work orders not completed, closed or cancelled at the data's as-of time.
     definition: Open means work is still to be done (new, assigned, in progress or on hold).
+    query:
+      table: work_orders
+      kind: snapshot
+      population: "lifecycle = 'open'"
+      value: "count(*)"
 
   sla_response_met_rate:
     version: "1.1.0"
@@ -44,6 +113,11 @@ metrics:
       Met means the first public reply came at or before the deadline moment (1.1.0:
       clock time, also outside business hours).
     definition_setting: sla_response_definition
+    query:
+      table: work_orders
+      kind: flow
+      population: "response_status in ('met', 'breached')"
+      numerator: "count(*) filter (where response_status = 'met')"
 
   sla_resolution_met_rate:
     version: "1.1.0"
@@ -56,6 +130,11 @@ metrics:
       Cancelled duplicates, requests rejected by a dispatcher and requests without a
       contract are left out (1.1.0: clock time against the deadline moment).
     definition_setting: sla_resolution_definition
+    query:
+      table: work_orders
+      kind: flow
+      population: "resolution_status in ('met', 'breached')"
+      numerator: "count(*) filter (where resolution_status = 'met')"
 
   sla_at_risk_open:
     version: "1.0.0"
@@ -67,6 +146,11 @@ metrics:
       Open requests whose response or resolution deadline is less than the at-risk
       threshold away in business time (deployment setting at_risk_threshold_min).
     definition: At risk means still open with little business time left before a deadline.
+    query:
+      table: work_orders
+      kind: snapshot
+      population: "response_status = 'at_risk' or resolution_status = 'at_risk'"
+      value: "count(*)"
 
   reopen_rate:
     version: "1.0.0"
@@ -76,6 +160,11 @@ metrics:
     scope: work_orders
     formula: Completed or closed work orders reopened at least once / all completed or closed work orders.
     definition: A reopen is the tenant writing again after the work was reported done.
+    query:
+      table: work_orders
+      kind: flow
+      population: "lifecycle = 'finished'"
+      numerator: "count(*) filter (where reopen_count > 0)"
 
   automation_escalation_rate:
     version: "1.0.0"
@@ -85,6 +174,11 @@ metrics:
     scope: automation
     formula: Agent runs that needed a human (decision escalated) / all agent runs.
     definition: The service agent handles a request alone or escalates it to a dispatcher.
+    query:
+      table: automation_runs
+      kind: flow
+      population: "true"
+      numerator: "count(*) filter (where needed_human)"
 
   automation_cost:
     version: "1.0.0"
@@ -94,6 +188,11 @@ metrics:
     scope: automation
     formula: Sum of the model cost of all extractions of the runs, in USD.
     definition: What the language model calls of the service agent cost.
+    query:
+      table: automation_runs
+      kind: flow
+      population: "true"
+      value: "coalesce(sum(cost), 0)"
     caveats:
       - >-
         Before 2026-12-03 the help desk logged failed model calls without cost, so
