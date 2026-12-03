@@ -569,7 +569,14 @@ Agreed 2026-12-02 (M2):
 - **SLA definitions** (clause 5.0) and `pause_on_hold` live in deployment settings, not in SQL.
 - **Priority source**: the urgency the agent passed to `compute_sla_deadline`, or to `set_triage_fields` when the building was not resolved (no SLA call). Both are allowlisted tool arguments.
 - **Contract validity** is inclusive of `valid_to`, in Swiss time.
-- **Automation cost** is the sum of extraction costs in USD. It understates retries, because the help desk logs a failed model call without cost (M7 list).
+- **Automation cost** is the sum of extraction costs in USD.
+
+Agreed 2026-12-03 (M3, SLA engine):
+- **Calendar**: 24x7 policies use the `24x7` calendar; business-hours policies use the calendar the contract names (clause 1.2), else the location's. The engine also computes the help desk's way (building canton), only for the cross-check and to list where the two disagree.
+- **As-of time**: open work orders are judged at the snapshot time of the latest load, never the wall clock.
+- **Rejected requests** (an escalation the dispatcher rejected, e.g. not covered): the response counts, the resolution is `excluded`, because no work was promised.
+- **At risk**: still open and the deadline is within `at_risk_threshold_min` business minutes on the effective calendar.
+- **Cross-check result**: on synthetic data, our SQL deadlines equal the agent's `fm_sla_due` (Python `sla.py`) on every ticket, largest difference under 1 second. It understates retries, because the help desk logs a failed model call without cost (M7 list).
 
 ## 12. Demo data (M1)
 

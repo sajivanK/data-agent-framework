@@ -11,7 +11,7 @@ clean-targets: [target, logs]
 
 # Layers. staging: views that clean raw data (names instead of ids, '' to NULL,
 # UTC timestamptz). canonical: the FM model (packs/fm/SPEC.md section 5), tables
-# the agent reads.
+# the agent reads. marts: derived models (SPEC section 9), e.g. the SLA engine.
 models:
   data_agent_framework:
     staging:
@@ -19,6 +19,9 @@ models:
       +materialized: view
     canonical:
       +schema: canonical
+      +materialized: table
+    marts:
+      +schema: marts
       +materialized: table
 
 # Test results are stored in the verification schema. The verification engine

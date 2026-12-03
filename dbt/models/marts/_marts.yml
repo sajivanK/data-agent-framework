@@ -1,0 +1,48 @@
+# Derived models (SPEC section 9). The SLA engine, M3.
+version: 2
+
+models:
+  - name: dim_business_intervals
+    description: Every business interval of every calendar, in UTC, with running business seconds.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [calendar_id, starts_at]
+      - expression_is_true:
+          name: dim_business_intervals_end_after_start
+          arguments: {expression: "ends_at > starts_at"}
+    columns:
+      - name: calendar_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('calendars'), field: calendar_id}
+
+  - name: fct_work_order_sla
+    description: One row per work order with SLA deadlines and outcomes, as of the latest load.
+    data_tests:
+      - expression_is_true:
+          name: sla_statuses_are_known
+          arguments:
+            expression: >-
+              response_status in ('met', 'breached', 'at_risk', 'on_track', 'excluded', 'not_applicable')
+              and resolution_status in ('met', 'breached', 'at_risk', 'on_track', 'excluded', 'not_applicable')
+      - expression_is_true:
+          name: sla_deadlines_computed_for_every_policy
+          description: >-
+            A work order with a policy must get both deadlines. NULL means the moment is
+            outside the generated calendar years: add years to the deployment config.
+          arguments:
+            expression: "sla_policy_id is null or (response_due_at is not null and resolution_due_at is not null)"
+      - expression_is_true:
+          name: sla_resolution_due_not_before_response_due
+          arguments: {expression: "resolution_due_at is null or resolution_due_at >= response_due_at"}
+    columns:
+      - name: work_order_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments: {to: ref('work_orders'), field: work_order_id}
+      - name: as_of
+        data_tests: [not_null]
