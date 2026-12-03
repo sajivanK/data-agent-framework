@@ -88,10 +88,13 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def build_server(deployment: str) -> MCPServer:
+TITLE = "Facility management data (governed metrics)"
+
+
+def build_server(deployment: str, *, auth=None, auth_server_provider=None) -> MCPServer:
     catalog: Catalog = load_catalog(deployment)
-    server = MCPServer(name="fm-data", title="Facility management data (governed metrics)",
-                       instructions=INSTRUCTIONS, version="0.5.2")
+    server = MCPServer(name="fm-data", title=TITLE, instructions=INSTRUCTIONS, version="0.5.3",
+                       auth=auth, auth_server_provider=auth_server_provider)
 
     def guarded(fn):
         """Run a tool body; return user-fixable errors as results, log the rest."""
@@ -265,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     load_env_file()
     parser = argparse.ArgumentParser(prog="core.mcp_server", description=__doc__.split("\n\n")[0])
     parser.add_argument("--deployment", default=os.environ.get("DEPLOYMENT"))
+    parser.add_argument("--http", action="store_true",
+                        help="serve over streamable HTTP with OAuth instead of stdio (remote clients)")
+    parser.add_argument("--public-url", default=os.environ.get("MCP_PUBLIC_URL"),
+                        help="the https address clients reach (the tunnel), e.g. https://x.trycloudflare.com")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_HTTP_PORT", "8765")))
     parser.add_argument("--check", action="store_true",
                         help="print the startup check (process, sandbox, database reachability) and exit")
     args = parser.parse_args(argv)
@@ -278,9 +286,52 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     # stdout carries the protocol: every log line goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    server = build_server(args.deployment)
     from core.mcp_server.diagnostics import start_in_background
 
-    start_in_background()  # logs what this process sees; never delays the handshake
-    server.run("stdio")
+    if not args.http:
+        server = build_server(args.deployment)
+        start_in_background()  # logs what this process sees; never delays the handshake
+        server.run("stdio")
+        return 0
+    return _serve_http(args)
+
+
+def _serve_http(args) -> int:
+    """Streamable HTTP on 127.0.0.1 behind a tunnel, every MCP request needs an OAuth token."""
+    import os
+    from urllib.parse import urlparse
+
+    from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from core.mcp_server.diagnostics import start_in_background
+    from core.mcp_server.oauth import SCOPE, OwnerPasswordProvider, add_login_routes
+
+    password = os.environ.get("MCP_OWNER_PASSWORD", "")
+    public = (args.public_url or "").rstrip("/")
+    url = urlparse(public)
+    if not public or not url.netloc or (url.scheme != "https" and url.hostname not in ("127.0.0.1", "localhost")):
+        print("Give --public-url (or MCP_PUBLIC_URL): the https address of your tunnel.", file=sys.stderr)
+        return 2
+    try:
+        provider = OwnerPasswordProvider(password, public)
+    except ValueError as e:
+        print(f"{e} (set it in .env)", file=sys.stderr)
+        return 2
+    auth = AuthSettings(issuer_url=public, resource_server_url=f"{public}/mcp", validate_token_resource=True,
+                        required_scopes=[SCOPE],
+                        client_registration_options=ClientRegistrationOptions(
+                            enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]),
+                        revocation_options=RevocationOptions(enabled=True))
+    server = build_server(args.deployment, auth=auth, auth_server_provider=provider)
+    add_login_routes(server, provider, TITLE)
+    # Only the tunnel's host name (and local testing) may address this server.
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[url.netloc, f"127.0.0.1:{args.port}", f"localhost:{args.port}"],
+        allowed_origins=[f"{url.scheme}://{url.netloc}", f"http://127.0.0.1:{args.port}",
+                         f"http://localhost:{args.port}"])
+    start_in_background()
+    log.info("HTTP server for %s on 127.0.0.1:%s, public at %s/mcp", args.deployment, args.port, public)
+    server.run("streamable-http", host="127.0.0.1", port=args.port, transport_security=security)
     return 0

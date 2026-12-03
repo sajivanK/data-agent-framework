@@ -663,6 +663,13 @@ Agreed 2026-12-03 (M5.3 part 1, from the first Claude Desktop answers):
 - **ChatGPT**: Developer mode (custom MCP connectors) is listed for Business and Enterprise/Edu only, so ChatGPT Go cannot connect. GPT is evaluated through the API instead; the HTTP server with OAuth follows in part 2 and is tested with Claude's custom connector.
 - **Real-model evaluation** (`python -m core.evaluation`): a model gets the server's instructions and its 7 tools over stdio (local, read-only) and answers each golden question in plain words. Deterministic grading, no model as judge: the right tool and metric, the oracle's value (80% of group values when grouped), the count it rests on, "synthetic" when the receipt says so, every number found in a tool result or labelled derived, and refusals for unanswerable questions. `--scripted` makes the golden call itself and must pass everything; it tests the harness. Reports (answers and tool calls) go to `deployments/<name>/eval-runs/`, git-ignored.
 
+Agreed 2026-12-03 (M5.3 part 2, remote access):
+- **Streamable HTTP with built-in OAuth** (`scripts/mcp_server.py --http --public-url ...`): the same server and tools, on 127.0.0.1 behind a tunnel. Remote clients accept only OAuth or no authentication; no authentication is ruled out.
+- **One owner, one password** (`MCP_OWNER_PASSWORD`, at least 12 characters): the MCP SDK's authorization server handlers (metadata, dynamic client registration, PKCE, tokens, revocation) with our provider; /authorize leads to a login page that names the client and its return address. Five wrong passwords lock the login for 15 minutes.
+- **Tokens in memory**: access 1 hour, refresh 30 days, rotated on use, codes single use. A restart signs clients out, which suits quick tunnels, whose address changes on every start anyway.
+- **Host allowlist**: only the public host (and 127.0.0.1 for local tests) may address the server.
+- **Test**: `python -m core.mcp_server.http_smoke --url <public url>` runs the whole flow, including the refusals (no token, wrong password, wrong PKCE verifier, reused code, reused refresh token).
+
 ## 12. Demo data (M1)
 
 The live Zammad holds 9 tickets, all `new`. Analytics needs months of history.
