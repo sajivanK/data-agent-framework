@@ -2,7 +2,9 @@
 # ask, the tool call that answers it, and how we know the answer is right.
 #
 #   question   in plain words, for the model evaluation in M5.3
-#   call       the get_metric call (metric, filters, period, group_by)
+#   call       the tool call: get_metric (metric, filters, period, group_by) by
+#              default, or tool: list_records (metric, filters, period, which), whose
+#              oracle returns one count
 #   oracle     an independent SQL that computes the expected answer straight from
 #              the canonical tables with its own joins, never through the metric
 #              tables or the engine. It returns one row per group, ordered like the
@@ -215,6 +217,25 @@ cases:
           select count(*) from canonical.work_orders
           where client_id is null
             and extract(year from created_at at time zone 'Europe/Zurich') = 2026
+
+  - id: records_breached_zug_q3
+    question: Which Zug requests missed the response SLA in Q3?
+    call: {tool: list_records, metric: sla_response_met_rate, filters: {client: Zug}, period: 2026-Q3, which: not_matching}
+    oracle: |
+      select count(*) from marts.fct_work_order_sla f
+      join canonical.work_orders w on w.work_order_id = f.work_order_id
+      join canonical.clients c on c.client_id = w.client_id
+      where c.code = 'BERGTAL' and f.response_status = 'breached'
+        and (f.started_at at time zone 'Europe/Zurich') >= '2026-07-01'
+        and (f.started_at at time zone 'Europe/Zurich') < '2026-10-01'
+
+  - id: records_reopened_plumbing
+    question: Show me the plumbing jobs that came back this year.
+    call: {tool: list_records, metric: reopen_rate, filters: {category: plumbing}, period: "2026", which: matching}
+    oracle: |
+      select count(*) from canonical.work_orders
+      where category = 'plumbing' and status in ('completed', 'closed') and reopen_count > 0
+        and extract(year from created_at at time zone 'Europe/Zurich') = 2026
 
   - id: error_unknown_metric
     question: What is our customer satisfaction score?

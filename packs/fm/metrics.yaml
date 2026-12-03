@@ -18,8 +18,9 @@
 #                       snapshot: the state at the data's as-of time (no period)
 #     population        which records the number rests on (a SQL condition). based_on
 #                       is their count, and every limit is counted among them
-#     numerator         for a ratio: an aggregate over the population; the value is
-#                       numerator / based_on
+#     condition         for a ratio: a row condition ("this request was met"); the
+#                       value is the share of the population where it holds. list_records
+#                       can show the rows where it holds (matching) or not (not_matching)
 #     value             for anything else: one aggregate over the population
 #
 # The engine only ever puts these reviewed expressions, the dimension columns below
@@ -35,6 +36,9 @@ tables:
     relation: marts.metric_work_orders
     time_column: created_at
     dimensions: [client, contract, building, region, category, subcategory, priority, lifecycle]
+    # What list_records shows per record: ids, codes and states only, never text.
+    record_columns: [number, created_at, client_code, building_code, category, subcategory, priority,
+                     status, response_status, resolution_status, reopen_count]
     # Counted inside every query's selection and returned with the answer.
     limits:
       guessed_priority:
@@ -50,6 +54,8 @@ tables:
     relation: marts.metric_automation_runs
     time_column: started_at
     dimensions: [client, contract, building, region, category, subcategory, priority, decision]
+    record_columns: [run_id, started_at, work_order_number, client_code, building_code, category,
+                     priority, decision, needed_human, has_error, model_calls, cost]
     limits:
       runs_with_error:
         label: agent runs that ended with an error
@@ -110,14 +116,16 @@ metrics:
     formula: >-
       met / (met + breached) of response_status. Open requests count once their
       deadline has passed. Cancelled duplicates and requests without a contract are left out.
-      Met means the first public reply came at or before the deadline moment (1.1.0:
-      clock time, also outside business hours).
+      The deadline is counted in the contract's business hours (its calendar: canton
+      holidays plus contract exceptions). Met means the first public reply was sent at or
+      before that deadline; the reply's actual time counts, so a reply sent in the evening
+      before the deadline is met.
     definition_setting: sla_response_definition
     query:
       table: work_orders
       kind: flow
       population: "response_status in ('met', 'breached')"
-      numerator: "count(*) filter (where response_status = 'met')"
+      condition: "response_status = 'met'"
 
   sla_resolution_met_rate:
     version: "1.1.0"
@@ -128,13 +136,14 @@ metrics:
     formula: >-
       met / (met + breached) of resolution_status. Completion after the last reopen counts.
       Cancelled duplicates, requests rejected by a dispatcher and requests without a
-      contract are left out (1.1.0: clock time against the deadline moment).
+      contract are left out. The deadline is counted in the contract's business hours;
+      met means the actual completion time was at or before it.
     definition_setting: sla_resolution_definition
     query:
       table: work_orders
       kind: flow
       population: "resolution_status in ('met', 'breached')"
-      numerator: "count(*) filter (where resolution_status = 'met')"
+      condition: "resolution_status = 'met'"
 
   sla_at_risk_open:
     version: "1.0.0"
@@ -164,7 +173,7 @@ metrics:
       table: work_orders
       kind: flow
       population: "lifecycle = 'finished'"
-      numerator: "count(*) filter (where reopen_count > 0)"
+      condition: "reopen_count > 0"
 
   automation_escalation_rate:
     version: "1.0.0"
@@ -178,7 +187,7 @@ metrics:
       table: automation_runs
       kind: flow
       population: "true"
-      numerator: "count(*) filter (where needed_human)"
+      condition: "needed_human"
 
   automation_cost:
     version: "1.0.0"

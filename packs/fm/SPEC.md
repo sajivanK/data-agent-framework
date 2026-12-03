@@ -644,7 +644,17 @@ Agreed 2026-12-03 (M5.1, semantic layer):
 - **Governed metrics, not model-written SQL**: the model chooses a metric, filters, a period and a grouping; tested SQL parts compute the number. Free SQL may come later as a separate tier, labelled as unverified.
 - **Populations**: each metric names the records it rests on, so its count and the limits are counted on exactly those records.
 - **Categories**: `category` is the canonical, coarse one (hvac); `subcategory` is the help desk's detailed one (heating).
-- **Vocabulary keyed by codes**: client nicknames attach to client codes (SEE, BTW, RHP), not names, so the same file works on real and synthetic data; the golden run fails on a code that is not in the data.
+- **Vocabulary keyed by codes**: client nicknames attach to client codes (BERGTAL, RHEINPARK, SEEBLICK), not names, so the same file works on real and synthetic data; the golden run fails on a code that is not in the data.
+- **No silent zeros**: a golden case whose oracle finds no records fails (0 = 0 proves nothing), and a vocabulary word pointing at a value the data does not have is refused instead of answered with 0. Found by the first run on real codes.
+
+Agreed 2026-12-03 (M5.2, MCP server):
+- **Seven read-only tools** (`core/mcp_server`): list_metrics, describe_metric, list_values, get_metric, list_records, get_work_order, get_receipt. Server instructions tell the model to quote the count, the resolved period and filters, small samples, limits and the receipt summary, and never to give a number from a blocked receipt.
+- **Drill-down**: ratio metrics name a row `condition`; `list_records` shows the population rows where it holds or not (e.g. the breached requests behind an SLA rate), codes and states only.
+- **Read-only by three layers**: the `analytics_reader` role (database), a read-only session with a 30 s timeout (`connect_reader`), and tools that only call the engine. Raw tables are out of reach.
+- **Errors the model can fix come back as results** with the valid options; anything else returns a generic internal_error and is logged to stderr, never shown to the model.
+- **Runs on the host, not in the tools container**: Claude Desktop starts `scripts/mcp_server.py` from a venv over stdio; the server reads `.env` itself, so no password is copied into Claude's config. MCP Python SDK 2.x (`MCPServer`).
+- **Formula text is read by models, so it must not be ambiguous**: the first Claude Desktop answer read "clock time, also outside business hours" as a stricter deadline. The SLA formulas now say plainly that the deadline is counted in the contract's business hours and the actual reply or completion time is compared with it. Wording only; the computation and versions are unchanged.
+- **Keep the analytics database running**: when the container is down, every tool fails with ConnectionTimeout. The server logs a startup check (process, sandbox, TCP, login) to its log, and `scripts/mcp_server.py --check` prints the same from a terminal.
 
 ## 12. Demo data (M1)
 

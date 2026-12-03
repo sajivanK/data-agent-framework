@@ -3,12 +3,15 @@ name: data-agent-framework
 services:
   analytics-db:
     image: postgres:17-alpine
+    # Starts again with Docker Desktop, so the MCP server does not find a dead port.
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${ANALYTICS_DB_NAME:-analytics}
       POSTGRES_USER: ${ANALYTICS_DB_USER:-analytics}
       POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
       ANALYTICS_READER_PASSWORD: ${ANALYTICS_READER_PASSWORD:?Set ANALYTICS_READER_PASSWORD in .env}
     ports:
+      # Bound to localhost only. Nothing outside this machine can reach the analytics DB.
       - "127.0.0.1:${ANALYTICS_DB_PORT:-5434}:5432"
     volumes:
       - analytics_db_data:/var/lib/postgresql/data
@@ -19,6 +22,8 @@ services:
       timeout: 3s
       retries: 20
 
+  # One image for all framework tooling: loader, calendar generator, dbt.
+  # Runs on demand: docker compose run --rm tools <command>
   tools:
     build: ./tools
     profiles: ["tools"]

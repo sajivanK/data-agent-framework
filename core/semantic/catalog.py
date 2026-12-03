@@ -54,6 +54,7 @@ class Table:
     time_column: str
     dimensions: tuple[str, ...]
     limits: dict[str, tuple[str, str]]      # id -> (label, SQL condition)
+    record_columns: tuple[str, ...]         # what list_records shows per record
 
 
 @dataclass(frozen=True)
@@ -65,13 +66,17 @@ class Metric:
     kind: str                     # flow or snapshot
     table: str
     population: str
-    numerator: str | None         # ratio metrics
+    condition: str | None         # ratio metrics: the row condition counted in the numerator
     value: str | None             # everything else
     formula: str
 
     @property
     def is_ratio(self) -> bool:
-        return self.numerator is not None
+        return self.condition is not None
+
+    @property
+    def numerator(self) -> str | None:
+        return f"count(*) filter (where {self.condition})" if self.condition else None
 
 
 @dataclass
@@ -148,7 +153,10 @@ def load_catalog(deployment_name: str) -> Catalog:
         for lid, lim in (t.get("limits") or {}).items():
             _ident(lid, f"{where}.limits")
             limits[lid] = (str(lim["label"]), _expr(lim.get("condition"), f"{where}.limits.{lid}"))
-        tables[key] = Table(key, relation, _ident(t.get("time_column"), where), dims, limits)
+        record_columns = tuple(_ident(c, f"{where}.record_columns") for c in (t.get("record_columns") or []))
+        if not record_columns:
+            raise CatalogError(f"{where}: record_columns is required")
+        tables[key] = Table(key, relation, _ident(t.get("time_column"), where), dims, limits, record_columns)
 
     metrics: dict[str, Metric] = {}
     for mid, m in data["metrics"].items():
@@ -160,12 +168,12 @@ def load_catalog(deployment_name: str) -> Catalog:
             raise CatalogError(f"{where}: query.table must be one of {sorted(tables)}")
         if q.get("kind") not in KINDS:
             raise CatalogError(f"{where}: query.kind must be flow or snapshot")
-        if bool(q.get("numerator")) == bool(q.get("value")):
-            raise CatalogError(f"{where}: give exactly one of query.numerator, query.value")
+        if bool(q.get("condition")) == bool(q.get("value")):
+            raise CatalogError(f"{where}: give exactly one of query.condition, query.value")
         metrics[mid] = Metric(
             id=mid, version=str(m["version"]), label=str(m["label"]), unit=str(m["unit"]),
             kind=q["kind"], table=q["table"], population=_expr(q.get("population"), f"{where}.population"),
-            numerator=_expr(q["numerator"], f"{where}.numerator") if q.get("numerator") else None,
+            condition=_expr(q["condition"], f"{where}.condition") if q.get("condition") else None,
             value=_expr(q["value"], f"{where}.value") if q.get("value") else None,
             formula=" ".join(str(m.get("formula") or "").split()))
 

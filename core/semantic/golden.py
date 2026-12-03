@@ -15,7 +15,7 @@ import yaml
 
 from core.definitions import REPO_ROOT
 from core.semantic.catalog import load_catalog
-from core.semantic.engine import SemanticError, dimension_values, get_metric
+from core.semantic.engine import SemanticError, dimension_values, get_metric, list_records
 
 TOLERANCE = 1e-9
 
@@ -42,9 +42,14 @@ def _oracle(conn, query: str) -> list[tuple]:
 def check_case(conn, catalog, case: dict) -> list[str]:
     """Problems found for one case (empty: it passes)."""
     call, expect = case["call"], case.get("expect") or {}
+    tool = call.get("tool", "get_metric")
     try:
-        result = get_metric(conn, catalog, call["metric"], call.get("filters"), call.get("period"),
-                            call.get("group_by"))
+        if tool == "list_records":
+            result = list_records(conn, catalog, call["metric"], call.get("filters"), call.get("period"),
+                                  call.get("which", "all"))
+        else:
+            result = get_metric(conn, catalog, call["metric"], call.get("filters"), call.get("period"),
+                                call.get("group_by"))
     except SemanticError as e:
         if expect.get("error") == e.code:
             return []
@@ -66,6 +71,16 @@ def check_case(conn, catalog, case: dict) -> list[str]:
         got = result["total"]["limits"].get(lid, 0)
         if want != got:
             problems.append(f"limit {lid}: {got}, oracle {want}")
+
+    if tool == "list_records":
+        want = _oracle(conn, case["oracle"])[0][0]
+        if not want and not case.get("allow_empty"):
+            problems.append("the oracle finds no records: 0 = 0 proves nothing")
+        if result["count"] != want:
+            problems.append(f"{result['count']} records, oracle {want}")
+        if len(result["records"]) != min(want, 25):
+            problems.append(f"{len(result['records'])} records listed, expected {min(want, 25)}")
+        return problems
 
     if case.get("oracle"):
         rows = _oracle(conn, case["oracle"])

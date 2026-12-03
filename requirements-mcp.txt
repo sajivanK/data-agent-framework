@@ -1,0 +1,7 @@
+# The MCP server runs on the host (not in the tools container), started by Claude
+# Desktop over stdio. Install into a venv in the repository:
+#   py -m venv .venv
+#   .venv\Scripts\pip install -r requirements-mcp.txt
+mcp>=2.3,<3
+psycopg[binary]>=3.2,<4
+PyYAML>=6,<7

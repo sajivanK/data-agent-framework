@@ -137,29 +137,80 @@ def _display(metric: Metric, value) -> str | None:
     return f"{value:,}".replace(",", "'") if isinstance(value, int) else f"{value:.2f}"
 
 
+class _Selection:
+    """A metric, its receipt, and the WHERE clause for the user's filters and period."""
+
+    def __init__(self, conn, catalog: Catalog, metric: str, filters: dict | None, period: str | None):
+        m = resolve_metric(catalog, metric)
+        self.metric, self.table = m, catalog.table_of(m)
+        self.receipt = _receipt(conn, m)
+        as_of = self.receipt["data_as_of"]
+        self.as_of = as_of
+        self.reference_date = as_of.astimezone(SWISS).date() if as_of else datetime.now(SWISS).date()
+
+        self.period: Period | None = None
+        if period:
+            if m.kind == "snapshot":
+                raise SemanticError("period_not_applicable",
+                                    f"{m.id} is a snapshot at the data's as-of time "
+                                    f"({as_of}); it takes no period.")
+            try:
+                self.period = parse_period(period, self.reference_date)
+            except PeriodError as e:
+                raise SemanticError("bad_period", str(e),
+                                    ["2026", "2026-Q3", "2026-10", "2026-W14", "2026-10-05", "2026-03..2026-05",
+                                     "last_month", "last_quarter", "this_year", "year_to_date",
+                                     "last_30_days"]) from e
+
+        self.filters = []
+        for dim_name, raw in (filters or {}).items():
+            if dim_name not in self.table.dimensions:
+                raise SemanticError("unknown_dimension", f"{m.id} cannot be filtered by {dim_name!r}.",
+                                    list(self.table.dimensions))
+            dim = catalog.dimensions[dim_name]
+            known = dimension_values(conn, catalog, m.table, dim)
+            texts = raw if isinstance(raw, list) else [raw]
+            values = [resolve_value(catalog, dim, str(t), known) for t in texts]
+            self.filters.append({"dimension": dim_name, "asked": texts, "values": values,
+                                 "labels": [known.get(v) for v in values]})
+
+        self.relation = sql.Identifier(*self.table.relation.split("."))
+        self.local_time = sql.SQL("({} at time zone 'Europe/Zurich')").format(sql.Identifier(self.table.time_column))
+        self.params: dict = {}
+        self.where = [sql.SQL("({})").format(sql.SQL(m.population))]
+        for i, f in enumerate(self.filters):
+            col = sql.Identifier(catalog.dimensions[f["dimension"]].column)
+            self.where.append(sql.SQL("{}::text = any({})").format(col, sql.Placeholder(f"f{i}")))
+            self.params[f"f{i}"] = f["values"]
+        if self.period:
+            self.where.append(sql.SQL("{t} >= {s} and {t} < {e}").format(
+                t=self.local_time, s=sql.Placeholder("period_start"), e=sql.Placeholder("period_end")))
+            self.params["period_start"] = datetime.combine(self.period.start, time())
+            self.params["period_end"] = datetime.combine(self.period.end, time())
+
+    @property
+    def blocked(self) -> bool:
+        return self.receipt["status"] == "blocked"
+
+    def describe_period(self) -> dict | None:
+        p = self.period
+        return ({"asked": p.text, "start": p.start.isoformat(), "end": p.last_day.isoformat(),
+                 "describe": p.describe()} if p else None)
+
+    def receipt_summary(self) -> dict:
+        return {k: (v.isoformat() if hasattr(v, "isoformat") else v)
+                for k, v in self.receipt.items() if k in RECEIPT_FIELDS}
+
+    def shown_params(self) -> dict:
+        return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in self.params.items()}
+
+
 def get_metric(conn, catalog: Catalog, metric: str, filters: dict | None = None,
                period: str | None = None, group_by: list[str] | str | None = None) -> dict:
     """Compute one governed metric. Raises SemanticError for anything not answerable."""
-    m = resolve_metric(catalog, metric)
-    table = catalog.table_of(m)
-    receipt = _receipt(conn, m)
-    as_of = receipt["data_as_of"]
-    reference_date = as_of.astimezone(SWISS).date() if as_of else datetime.now(SWISS).date()
+    sel = _Selection(conn, catalog, metric, filters, period)
+    m, table = sel.metric, sel.table
     notes: list[str] = []
-
-    # Period ------------------------------------------------------------------
-    resolved_period: Period | None = None
-    if period:
-        if m.kind == "snapshot":
-            raise SemanticError("period_not_applicable",
-                                f"{m.id} is a snapshot at the data's as-of time "
-                                f"({as_of}); it takes no period.")
-        try:
-            resolved_period = parse_period(period, reference_date)
-        except PeriodError as e:
-            raise SemanticError("bad_period", str(e),
-                                ["2026", "2026-Q3", "2026-10", "2026-W14", "2026-10-05", "2026-03..2026-05",
-                                 "last_month", "last_quarter", "this_year", "year_to_date", "last_30_days"]) from e
 
     # Group by ----------------------------------------------------------------
     groups = [group_by] if isinstance(group_by, str) else list(group_by or [])
@@ -173,35 +224,8 @@ def get_metric(conn, catalog: Catalog, metric: str, filters: dict | None = None,
         if g not in allowed_groups:
             raise SemanticError("unknown_dimension", f"{m.id} cannot be grouped by {g!r}.", allowed_groups)
 
-    # Filters -----------------------------------------------------------------
-    resolved_filters = []
-    for dim_name, raw in (filters or {}).items():
-        if dim_name not in table.dimensions:
-            raise SemanticError("unknown_dimension", f"{m.id} cannot be filtered by {dim_name!r}.",
-                                list(table.dimensions))
-        dim = catalog.dimensions[dim_name]
-        known = dimension_values(conn, catalog, m.table, dim)
-        texts = raw if isinstance(raw, list) else [raw]
-        values = [resolve_value(catalog, dim, str(t), known) for t in texts]
-        resolved_filters.append({"dimension": dim_name, "asked": texts, "values": values,
-                                 "labels": [known.get(v) for v in values]})
-
-    # SQL ---------------------------------------------------------------------
-    rel = sql.Identifier(*table.relation.split("."))
-    tcol = sql.Identifier(table.time_column)
-    local_time = sql.SQL("({} at time zone 'Europe/Zurich')").format(tcol)
-    params: dict = {}
-    where = [sql.SQL("({})").format(sql.SQL(m.population))]
-    for i, f in enumerate(resolved_filters):
-        col = sql.Identifier(catalog.dimensions[f["dimension"]].column)
-        where.append(sql.SQL("{}::text = any({})").format(col, sql.Placeholder(f"f{i}")))
-        params[f"f{i}"] = f["values"]
-    if resolved_period:
-        where.append(sql.SQL("{t} >= {s} and {t} < {e}").format(
-            t=local_time, s=sql.Placeholder("period_start"), e=sql.Placeholder("period_end")))
-        params["period_start"] = datetime.combine(resolved_period.start, time())
-        params["period_end"] = datetime.combine(resolved_period.end, time())
-
+    rel, local_time, params, where = sel.relation, sel.local_time, sel.params, sel.where
+    resolved_filters, resolved_period, receipt = sel.filters, sel.period, sel.receipt
     value_sql = (sql.SQL("({})::numeric / nullif(count(*), 0)").format(sql.SQL(m.numerator))
                  if m.is_ratio else sql.SQL("({})").format(sql.SQL(m.value)))
     measures = [sql.SQL("{} as value").format(value_sql),
@@ -236,7 +260,7 @@ def get_metric(conn, catalog: Catalog, metric: str, filters: dict | None = None,
                 n=sql.Literal(int(catalog.settings["max_groups"]) + 1))
         return q
 
-    blocked = receipt["status"] == "blocked"
+    blocked = sel.blocked
     min_sample = int(catalog.settings["min_sample"])
 
     def run(q: sql.Composed) -> list[dict]:
@@ -290,20 +314,68 @@ def get_metric(conn, catalog: Catalog, metric: str, filters: dict | None = None,
     return {
         "metric": {"id": m.id, "label": m.label, "version": m.version, "unit": m.unit, "kind": m.kind,
                    "definition": receipt["definition"], "formula": m.formula},
-        "period": ({"asked": resolved_period.text, "start": resolved_period.start.isoformat(),
-                    "end": resolved_period.last_day.isoformat(), "describe": resolved_period.describe()}
-                   if resolved_period else None),
-        "as_of": as_of.isoformat() if as_of else None,
-        "reference_date": reference_date.isoformat(),
+        "period": sel.describe_period(),
+        "as_of": sel.as_of.isoformat() if sel.as_of else None,
+        "reference_date": sel.reference_date.isoformat(),
         "filters": resolved_filters,
         "group_by": groups,
         "total": total,
         "rows": rows,
         "truncated": truncated,
         "selection_limits": selection_limits,
-        "receipt": {k: (v.isoformat() if hasattr(v, "isoformat") else v)
-                    for k, v in receipt.items() if k in RECEIPT_FIELDS},
+        "receipt": sel.receipt_summary(),
         "notes": notes,
-        "query": {"sql": shown, "params": {k: (v.isoformat() if hasattr(v, "isoformat") else v)
-                                           for k, v in params.items()}},
+        "query": {"sql": shown, "params": sel.shown_params()},
+    }
+
+
+def list_records(conn, catalog: Catalog, metric: str, filters: dict | None = None,
+                 period: str | None = None, which: str = "all", limit: int = 25) -> dict:
+    """The records behind a metric's number: the same selection as get_metric.
+
+    which: all (the whole population), matching (the condition holds, e.g. met),
+    not_matching (it does not, e.g. breached). Only for ratio metrics the last two.
+    Shows ids, codes and states only (the table's record_columns), never text.
+    """
+    sel = _Selection(conn, catalog, metric, filters, period)
+    m, table = sel.metric, sel.table
+    if which not in ("all", "matching", "not_matching"):
+        raise SemanticError("bad_which", "which must be all, matching or not_matching.",
+                            ["all", "matching", "not_matching"])
+    where = list(sel.where)
+    if which != "all":
+        if not m.is_ratio:
+            raise SemanticError("bad_which", f"{m.id} is not a rate; only which=all applies.", ["all"])
+        cond = sql.SQL("({})").format(sql.SQL(m.condition))
+        where.append(cond if which == "matching" else sql.SQL("not coalesce({}, false)").format(cond))
+    limit = max(1, min(int(limit), 100))
+    cols = sql.SQL(", ").join(sql.Identifier(c) for c in table.record_columns)
+    base = sql.SQL("from {rel} where {w}").format(rel=sel.relation, w=sql.SQL(" and ").join(where))
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(sql.SQL("select count(*) as n ") + base, sel.params)
+        count = int(cur.fetchone()["n"])
+        records = []
+        if not sel.blocked:
+            cur.execute(sql.SQL("select {c} ").format(c=cols) + base
+                        + sql.SQL(" order by {t} desc limit {n}").format(
+                            t=sql.Identifier(table.time_column), n=sql.Literal(limit)), sel.params)
+            for r in cur.fetchall():
+                records.append({k: (v.astimezone(SWISS).strftime("%Y-%m-%d %H:%M") if isinstance(v, datetime)
+                                    else _number(v)) for k, v in r.items()})
+    notes = []
+    if sel.blocked:
+        notes.append("Records withheld: the trust receipt is blocked.")
+    elif count > len(records):
+        notes.append(f"Showing the {len(records)} most recent of {count} records.")
+    return {
+        "metric": {"id": m.id, "label": m.label, "version": m.version},
+        "which": which,
+        "condition": m.condition,
+        "period": sel.describe_period(),
+        "filters": sel.filters,
+        "count": count,
+        "records": records,
+        "times": "Swiss time",
+        "receipt": sel.receipt_summary(),
+        "notes": notes,
     }
