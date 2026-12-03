@@ -24,6 +24,10 @@ models:
       - expression_is_true:
           name: work_orders_cancelled_at_only_when_cancelled
           arguments: {expression: "(cancelled_at is not null) = (status = 'cancelled')"}
+      - expression_is_true:
+          name: work_orders_completion_kind_only_when_completed
+          description: completion_kind says what completed_at means, so it is set exactly when completed_at is (M5.3).
+          arguments: {expression: "(completion_kind is not null) = (completed_at is not null)"}
     columns:
       - name: work_order_id
         data_tests: [unique, not_null]
@@ -31,6 +35,14 @@ models:
         data_tests: [unique, not_null]
       - name: title
         data_tests: [not_null]
+      - name: completion_kind
+        description: >-
+          completed (work done), closed_directly (closed without passing 'completed'),
+          rejected (a dispatcher turned it down, no work). NULL while not finished.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['completed', 'closed_directly', 'rejected']
       - name: client_id
         description: >-
           NULL only when the ticket has no Zammad organization (a sender Zammad does not

@@ -15,3 +15,5 @@ logs/
 
 # Client data: snapshots are real company data. Never commit them.
 deployments/*/snapshot*/
+# Model evaluation reports
+deployments/*/eval-runs/

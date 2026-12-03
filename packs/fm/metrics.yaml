@@ -35,10 +35,10 @@ tables:
   work_orders:
     relation: marts.metric_work_orders
     time_column: created_at
-    dimensions: [client, contract, building, region, category, subcategory, priority, lifecycle]
+    dimensions: [client, contract, building, region, category, subcategory, priority, lifecycle, completion]
     # What list_records shows per record: ids, codes and states only, never text.
     record_columns: [number, created_at, client_code, building_code, category, subcategory, priority,
-                     status, response_status, resolution_status, reopen_count]
+                     status, completion, response_status, resolution_status, reopen_count]
     # Counted inside every query's selection and returned with the answer.
     limits:
       guessed_priority:
@@ -73,6 +73,7 @@ dimensions:
   subcategory: {column: subcategory, description: "The help desk's detailed category: heating, elevator, plumbing_water, ..."}
   priority:    {column: priority, description: "p1 emergency, p2 high, p3 normal, p4 low"}
   lifecycle:   {column: lifecycle, description: "open, finished or cancelled"}
+  completion:  {column: completion, description: "How a finished request ended: completed (work done), closed_directly (closed without work, e.g. answered by message) or rejected (a dispatcher turned it down)"}
   decision:    {column: decision, description: "What the agent decided: routine or escalated"}
 
 # Time grains for group_by, in Swiss time, on the table's time column.

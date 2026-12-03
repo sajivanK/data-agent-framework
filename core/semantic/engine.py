@@ -169,9 +169,20 @@ class _Selection:
                                     list(self.table.dimensions))
             dim = catalog.dimensions[dim_name]
             known = dimension_values(conn, catalog, m.table, dim)
+            # {"not": value or [values]} excludes instead of selecting (M5.3), so "the
+            # rate without the always-escalated categories" is a governed number too.
+            exclude = isinstance(raw, dict)
+            if exclude:
+                if set(raw) != {"not"}:
+                    raise SemanticError("bad_filter",
+                                        f"Filter {dim_name!r}: give a value, a list of values, or "
+                                        '{"not": value or list} to exclude.')
+                raw = raw["not"]
             texts = raw if isinstance(raw, list) else [raw]
+            if not texts:
+                raise SemanticError("bad_filter", f"Filter {dim_name!r} has no values.")
             values = [resolve_value(catalog, dim, str(t), known) for t in texts]
-            self.filters.append({"dimension": dim_name, "asked": texts, "values": values,
+            self.filters.append({"dimension": dim_name, "exclude": exclude, "asked": texts, "values": values,
                                  "labels": [known.get(v) for v in values]})
 
         self.relation = sql.Identifier(*self.table.relation.split("."))
@@ -180,7 +191,12 @@ class _Selection:
         self.where = [sql.SQL("({})").format(sql.SQL(m.population))]
         for i, f in enumerate(self.filters):
             col = sql.Identifier(catalog.dimensions[f["dimension"]].column)
-            self.where.append(sql.SQL("{}::text = any({})").format(col, sql.Placeholder(f"f{i}")))
+            if f["exclude"]:
+                # Records without a value are kept: they are not one of the excluded values.
+                self.where.append(sql.SQL("({c} is null or not ({c}::text = any({p})))").format(
+                    c=col, p=sql.Placeholder(f"f{i}")))
+            else:
+                self.where.append(sql.SQL("{}::text = any({})").format(col, sql.Placeholder(f"f{i}")))
             self.params[f"f{i}"] = f["values"]
         if self.period:
             self.where.append(sql.SQL("{t} >= {s} and {t} < {e}").format(

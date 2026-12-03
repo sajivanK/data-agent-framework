@@ -1,0 +1,4 @@
+# The model evaluation (core.evaluation): the MCP server's packages plus the OpenAI SDK.
+#   .venv\Scripts\pip install -r requirements-eval.txt
+-r requirements-mcp.txt
+openai>=3.60,<4

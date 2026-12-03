@@ -12,6 +12,7 @@ units as (select * from {{ source('helpdesk', 'units') }}),
 contracts as (select * from {{ ref('contracts') }}),
 locations as (select * from {{ ref('locations') }}),
 sla_policies as (select * from {{ ref('sla_policies') }}),
+approvals as (select * from {{ source('helpdesk', 'approvals') }}),
 status_map as (select * from {{ source('config', 'status_map') }}),
 priority_map as (select * from {{ source('config', 'priority_map') }}),
 category_map as (select * from {{ source('config', 'category_map') }}),
@@ -47,12 +48,23 @@ history as (
     group by ticket_id
 ),
 completion as (
-    select c.ticket_id, min(c.occurred_at) as completed_at
+    select c.ticket_id, min(c.occurred_at) as completed_at,
+           -- Did the final completion pass through 'completed', or was the ticket
+           -- closed straight away? (completion_kind, M5.3)
+           bool_or(c.to_status = 'completed') as passed_completed
     from changes c
     left join history h on h.ticket_id = c.ticket_id
     where c.to_status in ('completed', 'closed')
       and c.occurred_at > coalesce(h.last_reopen_at, '-infinity'::timestamptz)
     group by c.ticket_id
+),
+-- A dispatcher rejected the agent's proposal (not covered, not our job): the ticket is
+-- closed without work. Same rule as fct_work_order_sla.exclusion_reason.
+rejection as (
+    select tr.ticket_id, bool_or(a.status = 'rejected') as rejected
+    from ticket_run tr
+    join approvals a on a.run_id = tr.run_id
+    group by tr.ticket_id
 ),
 -- Response (SPEC 7.6): first public agent message, any article type.
 response as (
@@ -115,6 +127,13 @@ select
     s.scheduled_start_at,
     null::timestamptz                          as started_at,  -- not recorded in the source
     case when b.mapped_status in ('completed', 'closed') then cp.completed_at end as completed_at,
+    -- What completed_at means (M5.3): completed = work was done; closed_directly =
+    -- closed without passing 'completed' (e.g. answered by message); rejected = a
+    -- dispatcher turned the request down, no work. Duration metrics use 'completed' only.
+    case when b.mapped_status not in ('completed', 'closed') or cp.completed_at is null then null
+         when coalesce(rj.rejected, false) then 'rejected'
+         when cp.passed_completed then 'completed'
+         else 'closed_directly' end            as completion_kind,
     case when b.mapped_status = 'closed' then b.last_close_at end                  as closed_at,
     h.cancelled_at,
     coalesce(h.reopen_count, 0)::integer       as reopen_count,
@@ -137,4 +156,5 @@ left join sla_policies p on p.contract_id = c.contract_id and p.priority = b.pri
 left join slots s on s.ticket_id = b.ticket_id
 left join history h on h.ticket_id = b.ticket_id
 left join completion cp on cp.ticket_id = b.ticket_id
+left join rejection rj on rj.ticket_id = b.ticket_id
 left join response r on r.ticket_id = b.ticket_id

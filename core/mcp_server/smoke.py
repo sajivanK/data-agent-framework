@@ -93,6 +93,14 @@ async def run(deployment: str) -> int:
         check("count" in r, "list_records", f"{r.get('count')} breached requests")
         number = (r.get("records") or [{}])[0].get("number")
 
+        r = _payload(await client.call_tool("get_metric", {
+            "metric": "automation_escalation_rate", "filters": {"category": {"not": ["other", "pest_control"]}},
+            "period": "2026"}))
+        f = (r.get("filters") or [{}])[0]
+        check(f.get("exclude") is True and r.get("total", {}).get("based_on", 0) > 0, "exclusion filter",
+              f"{r.get('total', {}).get('value_display')} of {r.get('total', {}).get('based_on')} runs without "
+              f"{', '.join(f.get('values', []))}" if f else json.dumps(r)[:300])
+
         r = _payload(await client.call_tool("get_metric", {"metric": "sla_response_met_rate",
                                                            "filters": {"client": "Migros"}}))
         check(r.get("error") == "unknown_value" and r.get("allowed"), "fixable error comes back as a result",

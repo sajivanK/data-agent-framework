@@ -38,7 +38,9 @@ cases:
       group by 1 order by 1
 
   - id: volume_zug_q3
-    question: How many requests came in from the Zug buildings in Q3?
+    # Was "from the Zug buildings": GPT read that as the ZG region (93), a fair reading.
+    # The case tests the client filter, so the question now says client.
+    question: How many requests did our Zug client send in Q3?
     call: {metric: work_orders_created, filters: {client: Zug}, period: 2026-Q3}
     expect: {filters: {client: [BERGTAL]}}
     oracle: |
@@ -187,6 +189,31 @@ cases:
       left join canonical.contracts k on k.contract_id = w.contract_id
       where extract(year from r.started_at at time zone 'Europe/Zurich') = 2026
       group by 1 order by 1 nulls last
+
+  - id: escalation_by_contract_in_scope
+    question: Per contract, how often does the agent escalate if we leave out the categories that always go to a dispatcher (other, pest control)?
+    call: {metric: automation_escalation_rate, filters: {category: {not: [other, pest_control]}}, period: "2026", group_by: [contract]}
+    expect: {filters: {category: [other, pest_control]}}
+    oracle: |
+      select k.contract_number, avg(r.needed_human::int)::numeric, count(*)
+      from canonical.automation_runs r
+      join canonical.work_orders w on w.work_order_id = r.work_order_id
+      left join canonical.contracts k on k.contract_id = w.contract_id
+      where extract(year from r.started_at at time zone 'Europe/Zurich') = 2026
+        and (w.category is null or w.category not in ('other', 'pest_control'))
+      group by 1 order by 1 nulls last
+
+  - id: rejected_2026
+    question: How many requests did a dispatcher turn down this year?
+    call: {metric: work_orders_created, filters: {completion: rejected}, period: "2026"}
+    oracle: |
+      select count(*), count(*) from canonical.work_orders w
+      where w.status in ('completed', 'closed')
+        and (w.created_at at time zone 'Europe/Zurich') >= '2026-01-01'
+        and (w.created_at at time zone 'Europe/Zurich') < '2027-01-01'
+        and exists (select 1 from raw_helpdesk.agent_runs r
+                    join raw_helpdesk.approvals a on a.run_id = r.id and a.status = 'rejected'
+                    where w.source_id = 'tickets:' || r.zammad_ticket_id)
 
   - id: escalation_last_month
     question: What was the escalation rate last month?

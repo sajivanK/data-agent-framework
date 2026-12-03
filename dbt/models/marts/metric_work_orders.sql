@@ -8,6 +8,7 @@
 --   category               canonical category (coarse, e.g. hvac)
 --   subcategory            the help desk's own category (detailed, e.g. heating)
 --   lifecycle              open, finished (completed or closed) or cancelled
+--   completion             completed, closed_directly or rejected (what completed_at means)
 --   response_status,
 --   resolution_status      from fct_work_order_sla; not_applicable without a contract
 with work_orders as (select * from {{ ref('work_orders') }}),
@@ -35,9 +36,11 @@ select
     case when w.status in ('completed', 'closed') then 'finished'
          when w.status = 'cancelled' then 'cancelled'
          else 'open' end                           as lifecycle,
+    w.completion_kind                              as completion,
     w.reopen_count,
     w.first_response_at,
     w.completed_at,
+    w.completion_kind,
     w.closed_at,
     s.response_status,
     s.resolution_status

@@ -41,8 +41,8 @@ log = logging.getLogger("daf.mcp")
 
 INSTRUCTIONS = """\
 You answer questions about a facility management company's service operations with
-governed metrics. Never compute or estimate a number yourself; every number in your
-answer comes from these tools.
+governed metrics. Every number in your answer comes from these tools, or is simple
+arithmetic on numbers they returned. Never estimate or recall a number.
 
 How to work:
 1. If unsure which metric fits, call list_metrics. Use list_values to find valid
@@ -50,7 +50,10 @@ How to work:
    (Heizung, Notfall) usually work directly in filters.
 2. Call get_metric. For "why" or "which ones", follow with list_records
    (which=not_matching lists e.g. the breached requests behind an SLA rate).
-3. If a tool returns an error, read its message and allowed values and try again.
+3. Before doing arithmetic yourself, check whether a tool can answer directly: filters
+   can exclude values ({"category": {"not": ["other"]}}), and group_by splits a number.
+   A tool's number comes with a receipt; yours does not.
+4. If a tool returns an error, read its message and allowed values and try again.
 
 How to answer:
 - Give the value with the count it rests on ("97.9% of 94 requests"), the period
@@ -62,6 +65,11 @@ How to answer:
   resolved building).
 - If the receipt status is blocked, do not state the number; say why, using
   blocking_reasons.
+- If you compute a number yourself (a difference, a share, a rate without some
+  records), label it as derived and show its inputs, e.g. "derived: (186 - 108) /
+  (425 - 108) = 24.6%".
+- completed_at means work was done only when completion is "completed"; "rejected"
+  and "closed_directly" requests were closed without work.
 - If no metric fits the question, say so and offer the closest one. Do not answer
   from general knowledge.
 """
@@ -149,7 +157,7 @@ def build_server(deployment: str) -> MCPServer:
     def list_values(dimension: str) -> dict:
         """The values a dimension has in the data, with labels and the extra words that
         also match (e.g. client nicknames, German category names). Dimensions: client,
-        contract, building, region, category, subcategory, priority, lifecycle, decision."""
+        contract, building, region, category, subcategory, priority, lifecycle, completion, decision."""
         def body():
             if dimension not in catalog.dimensions:
                 raise SemanticError("unknown_dimension", f"No dimension {dimension!r}.", sorted(catalog.dimensions))
@@ -166,10 +174,11 @@ def build_server(deployment: str) -> MCPServer:
         return guarded(body)
 
     @server.tool(annotations=READ_ONLY)
-    def get_metric(metric: str, filters: dict[str, str | list[str]] | None = None, period: str | None = None,
+    def get_metric(metric: str, filters: dict[str, str | list[str] | dict[str, str | list[str]]] | None = None, period: str | None = None,
                    group_by: list[str] | None = None, include_sql: bool = False) -> dict:
         """Compute a governed metric. metric: an id from list_metrics or a plain word for it.
-        filters: e.g. {"client": "Zug", "category": "Heizung"} (values: list_values).
+        filters: e.g. {"client": "Zug", "category": "Heizung"} (values: list_values);
+        {"category": {"not": ["other", "pest_control"]}} excludes values instead.
         period: e.g. "2026-Q3", "last_month", "2026-03..2026-05" (flow metrics only).
         group_by: up to two of the metric's dimensions or day/week/month/quarter/year.
         Returns the total, one row per group, the count each rests on (based_on), the
@@ -183,7 +192,7 @@ def build_server(deployment: str) -> MCPServer:
         return guarded(body)
 
     @server.tool(annotations=READ_ONLY)
-    def list_records(metric: str, filters: dict[str, str | list[str]] | None = None, period: str | None = None,
+    def list_records(metric: str, filters: dict[str, str | list[str] | dict[str, str | list[str]]] | None = None, period: str | None = None,
                      which: str = "all", limit: int = 25) -> dict:
         """The work orders (or agent runs) behind a metric's number, same filters and
         period as get_metric. For a rate, which=not_matching lists e.g. the breached or
@@ -204,7 +213,7 @@ def build_server(deployment: str) -> MCPServer:
                 cur.execute("""
                     select m.number, w.title, m.created_at, m.client_code, m.client_name, m.contract_number,
                            m.building_code, m.building_name, m.category, m.subcategory, m.priority,
-                           m.priority_source, m.status, m.reopen_count, m.first_response_at, m.completed_at,
+                           m.priority_source, m.status, m.reopen_count, m.first_response_at, m.completed_at, m.completion,
                            m.closed_at, f.response_due_at, f.response_status, f.resolution_due_at,
                            f.resolution_status, f.exclusion_reason, f.calendar_id
                     from marts.metric_work_orders m
@@ -224,7 +233,8 @@ def build_server(deployment: str) -> MCPServer:
                     order by e.occurred_at, e.event_id limit 60""", (str(number).strip(),))
                 events = cur.fetchall()
             return _clean({"work_order": wo, "timeline": events,
-                           "note": "Message events show only that a message was written, never its text."})
+                           "note": "Message events show only that a message was written, never its text. completion says what "
+                                   "completed_at means: completed (work done), closed_directly or rejected (no work)."})
         return guarded(body)
 
     @server.tool(annotations=READ_ONLY)
