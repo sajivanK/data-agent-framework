@@ -89,7 +89,9 @@ urgency_night_factor: {emergency: 3}
 # Intake and the AI agent
 # ---------------------------------------------------------------------------
 intake:
-  unknown_sender: 0.02         # ASSUMPTION: sender not a registered contact (live: 1 of 9 runs)
+  unknown_sender: 0.02         # ASSUMPTION: sender not a registered contact (live: 1 of 9 runs).
+                               # Zammad creates such a sender as a new customer without an
+                               # organization, so the ticket has none (SOURCED: live 54106).
   unit_unclear: 0.03           # ASSUMPTION: sender known, but the unit cannot be matched (live: 1 of 9)
   not_a_request: 0.03          # ASSUMPTION: thank-you notes, billing questions (live: 1 of 9)
   duplicate: 0.02              # ASSUMPTION: reported twice, later merged
@@ -99,6 +101,14 @@ intake:
 # live data into packs/fm/generator/agent_facts.py. Only rates and costs are here.
 agent:
   role_card_version: 1.3.0
+  # The help desk changed on 2026-12-03 (dispatch-workflow, calendar-and-slot-events):
+  # SLA deadlines use the contract's canton plus its Annex B overrides, the result names
+  # the calendar it used, and failed model calls keep their tokens and cost. Before,
+  # deadlines used the building's canton and failed calls had no cost.
+  # ASSUMPTION: the real switch is after this period, so it is moved into it. Requests
+  # from this date on get the new behaviour, older ones the old: the data then has both,
+  # like the live history, and every code path downstream is exercised.
+  current_behaviour_from: 2026-03-01
   cost_risk_share: 0.05                    # ASSUMPTION (live: 2 of 9 runs)
   safety_rule_share_of_emergencies: 0.5    # ASSUMPTION (live: 1 of 1 emergency)
   small_model_invalid_share: 0.08          # ASSUMPTION (live: 1 of 9): output fails validation
@@ -109,12 +119,16 @@ agent:
     low: [0.30, 0.74]                      # ASSUMPTION: anything below the 0.75 threshold
                                            # (agent_facts.py). Live: 0.36 and 0.42.
   run_start_delay_seconds: [0.5, 4.0]      # SOURCED: runs 92 to 100, 0.50 to 3.86 s
-  # Per call. SOURCED from runs 92 to 100. A failed small-model call is logged
-  # without tokens or cost (run 97), so its latency is all we model.
+  # Per call. SOURCED from runs 92 to 100. A failed small-model call was logged
+  # without tokens or cost (run 97); since 2026-12-03 it keeps them (failed_*).
   small_model:
     name: gpt-5.4-mini
     latency_ms: [3200, 8700]
     failed_latency_ms: [15000, 25000]      # one sample: 20.3 s
+    # ASSUMPTION until a live sample exists: the same prompt, a long invalid answer.
+    failed_prompt_tokens: [810, 850]
+    failed_completion_tokens: [150, 600]
+    failed_cost_microusd: [1000, 2000]
     prompt_tokens: [810, 850]
     completion_tokens: [74, 97]
     cost_microusd: [940, 1075]
@@ -130,8 +144,9 @@ technician_slots:
   hours_local: [8, 10, 13, 15]   # SOURCED: live slots start at 08, 10, 13, 15 Swiss time
   length_hours: 2                # SOURCED
   weekdays_only: true            # SOURCED: no live slots on Saturday or Sunday
-  skip_public_holidays: false    # SOURCED: live slots exist on 8 Dec (holiday in LU, NW, ZG).
-                                 # Probably a seed-script shortcut, not a decision (M7 list).
+  skip_public_holidays: true     # SOURCED: help desk migration 008 (2026-12-03): no slots on
+                                 # the public holidays of the technician's home_canton
+                                 # (holidays 0.109, legal list). Applied to the whole period.
   days_after_period: 30          # ASSUMPTION: the schedule reaches a month beyond the period,
                                  # so requests late in November still find slots
 

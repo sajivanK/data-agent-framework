@@ -39,6 +39,15 @@ LIVE_SLA_CASES = [
 ]
 
 
+# The help desk as of 2026-12-03: the contract's canton plus its Annex B overrides.
+# (description, building, urgency, received at Swiss time, response due Swiss time).
+# SOURCED: the help desk's calendar report of 2026-12-03 (BTW1/BTW3, Zug contract):
+# with the Easter Monday override due Wed 31 March, without it Tue 30 March.
+CURRENT_SLA_CASES = [
+    ("Zug, Annex B Easter Monday", "BTW3", "normal", "2027-03-25 10:00:00", "2027-03-31 16:00:00"),
+]
+
+
 def _utc(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
 
@@ -56,6 +65,17 @@ def check_live_sla(cfg: dict, ref, sla) -> int:
         if fm_sla_due != _utc(expected):
             raise GeneratorError(f"ticket {ticket}: generator gives fm_sla_due {fm_sla_due}, "
                                  f"Zammad has {expected}")
+    for name, building, urgency, received_local, expected_local in CURRENT_SLA_CASES:
+        site = sites[building]
+        number = site.contract["contract_number"]
+        rule = look.rule(number, urgency)
+        received = datetime.fromisoformat(received_local).replace(tzinfo=LOCAL)
+        _, _, due = sla_deadlines(sla, rule, received.astimezone(timezone.utc),
+                                  look.contract_canton[number], look.overrides[number])
+        expected = datetime.fromisoformat(expected_local).replace(tzinfo=LOCAL).astimezone(timezone.utc)
+        if due != expected:
+            raise GeneratorError(f"{name}: generator gives {due.astimezone(LOCAL)}, the help desk "
+                                 f"gives {expected_local} (contract calendar with overrides)")
     return len(LIVE_SLA_CASES)
 
 
@@ -78,6 +98,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     print("synthetic.yaml   every name matches the reference data")
     n = check_live_sla(cfg, ref, sla)
     print(f"sla              generator reproduces fm_sla_due of all {n} live tickets")
+    print(f"                 and the help desk's contract-calendar example ({len(CURRENT_SLA_CASES)} case)")
     return 0
 
 
@@ -219,7 +240,7 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     reso_met = sum(l.completed_at <= l.triage.resolution_due for l in reso)
     done = [l for l in lives if l.completed_at and l.completed_at <= snap]
     reopened = sum(any(e.kind == "customer_article" and e.at <= snap for e in l.events) for l in done)
-    print("\nQuick SLA view (agent's deadlines, building canton; M3 computes the official numbers)")
+    print("\nQuick SLA view (the agent's own deadlines, fm_sla_due; M3 computes the official numbers)")
     print(f"  Response met       {resp_met:>4} of {len(resp):<4} {verdict(resp_met / len(resp), 'response_sla_compliance')}")
     print(f"  Resolution met     {reso_met:>4} of {len(reso):<4} {verdict(reso_met / len(reso), 'resolution_sla_compliance')}")
     print(f"  First-time fix     {len(done) - reopened:>4} of {len(done):<4} "

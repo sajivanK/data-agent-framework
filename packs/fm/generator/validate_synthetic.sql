@@ -159,3 +159,22 @@ select
     where status = 'pending' and decided_by_zammad_user_id is not null)     as undecided_with_user,
   (select count(*) from raw_helpdesk.approvals
     where status <> 'pending' and decided_by_zammad_user_id is null)        as decided_without_user;
+
+\echo '14. Help desk as of 2026-12-03 (M4.3). Expect: slots_on_home_holiday = 0; unknown senders'
+\echo '    without organization; failed model calls with cost only from agent.current_behaviour_from;'
+\echo '    SLA results naming their calendar only from then on.'
+select
+  (select count(*) from raw_helpdesk.technician_slots s
+     join raw_helpdesk.technicians t on t.id = s.technician_id
+     join raw_config.calendar_holidays h on h.calendar_id = 'ch-' || lower(t.home_canton)
+      and h.holiday_date = (s.starts_at at time zone 'Europe/Zurich')::date)        as slots_on_home_holiday,
+  (select count(*) from raw_helpdesk.agent_runs r join raw_zammad.tickets t on t.id = r.zammad_ticket_id
+    where 'unknown_sender' = any(r.reasons) and t.organization_id is not null)      as unknown_sender_with_org,
+  (select min(r.started_at)::date from raw_helpdesk.extractions e
+     join raw_helpdesk.agent_runs r on r.id = e.run_id
+    where e.validation_error_count > 0 and e.cost_microusd is not null)             as first_failed_call_with_cost,
+  (select max(r.started_at)::date from raw_helpdesk.extractions e
+     join raw_helpdesk.agent_runs r on r.id = e.run_id
+    where e.validation_error_count > 0 and e.cost_microusd is null)                 as last_failed_call_without_cost,
+  (select min(c.created_at)::date from raw_helpdesk.tool_calls c
+    where c.tool = 'compute_sla_deadline' and c.result ? 'calendar_canton')          as first_sla_naming_calendar;

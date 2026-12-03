@@ -110,14 +110,23 @@ class SlotBook:
 
 def build_slot_book(cfg: dict, ref) -> SlotBook:
     grid = cfg["technician_slots"]
-    if grid["skip_public_holidays"]:
-        raise GeneratorError(
-            "technician_slots.skip_public_holidays: true is not supported yet. A region "
-            "spans several cantons, so first decide which canton's holidays a technician keeps")
-
     first = cfg["period"]["start"]
     last = cfg["period"]["end"] + timedelta(days=grid["days_after_period"])
     technicians = [t for t in ref.rows("helpdesk", "technicians") if t["active"] == "t"]
+
+    # Each technician keeps the public holidays of their home canton (help desk
+    # migration 008, 2026-12-03), from the same holidays package as the help desk.
+    days_off: dict[str, frozenset[date]] = {}
+    if grid["skip_public_holidays"]:
+        import holidays
+        years = list(range(first.year, last.year + 1))
+        for t in technicians:
+            canton = t.get("home_canton") or ""
+            if not canton:
+                raise GeneratorError(f"technician {t['name']} has no home_canton in the reference "
+                                     "export (help desk migration 008 not applied?)")
+            if canton not in days_off:
+                days_off[canton] = frozenset(holidays.country_holidays("CH", subdiv=canton, years=years))
 
     raw = []
     day = first
@@ -127,6 +136,8 @@ def build_slot_book(cfg: dict, ref) -> SlotBook:
                 start = datetime.combine(day, time(hour), tzinfo=LOCAL).astimezone(timezone.utc)
                 end = start + timedelta(hours=grid["length_hours"])
                 for t in technicians:
+                    if day in days_off.get(t.get("home_canton") or "", frozenset()):
+                        continue
                     raw.append((start, t["name"], t, end))
         day += timedelta(days=1)
 

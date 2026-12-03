@@ -662,7 +662,13 @@ The agent's behaviour is copied from the live system (`packs/fm/generator/agent_
 | Simulated | Live since 2026-12-03 | Still to do |
 |---|---|---|
 | Approvals decided: `approved`, `edited`, `rejected` with `decided_at` and `decided_by_zammad_user_id` | `scripts/dispatch.py` and the facility tools record decisions | generator sync: rates from live decisions once there are enough |
-| Held slots confirmed (`held` to `booked`); free slots booked by a dispatcher; slots released when unused; every change in `slot_events` (agent hold, dispatcher with a user id) | `confirm_slot`, `book_slot`, `release_slot`; trigger-written `slot_events` | generator sync: skip slots on home-canton holidays, contract calendars with overrides for `fm_sla_due` |
+| Held slots confirmed (`held` to `booked`); free slots booked by a dispatcher; slots released when unused; every change in `slot_events` (agent hold, dispatcher with a user id) | `confirm_slot`, `book_slot`, `release_slot`; trigger-written `slot_events` | rates from live data once there are enough |
+
+Generator sync (M4.3, 2026-12-03): the generator follows the help desk as of 2026-12-03.
+- **Unknown senders** get a ticket without organization (Zammad creates them as new customers without one, live 54106), so they have no client, contract or SLA.
+- **Technician slots** skip the public holidays of each technician's `home_canton` (help desk migration 008), for the whole period.
+- **Agent behaviour switch** (`agent.current_behaviour_from`, set to 2026-03-01): from then on the agent computes deadlines on the contract's canton plus its Annex B overrides, its `compute_sla_deadline` result names `calendar_canton`, `building_canton` and `calendar_overrides`, and failed model calls keep tokens and cost. Before, the building's canton and no cost. The real switch was 2026-12-03, after the period; it is moved into it so the data has both behaviours and every path downstream (cross-check on the reported calendar and on the building fallback) is exercised. `calendar_source` is left out until its live values are known. The failed-call token and cost ranges are assumptions until a live sample exists.
+- The new random draws use their own stream, so every request generated before stays the same.
 | Emergencies handled by an on-call technician, and work without a free slot by an external firm (no slot) | not recorded | decide how to record them |
 | Dispatcher replies, state changes, merges, reopens | done by hand in Zammad | real data replaces it |
 

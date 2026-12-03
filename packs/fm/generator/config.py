@@ -135,6 +135,11 @@ def _check_shape(cfg: dict) -> None:
         for key, value in agent[model].items():
             if key != "name":
                 _range(value, f"agent.{model}.{key}")
+    if not isinstance(agent.get("current_behaviour_from"), date):
+        raise GeneratorError("agent.current_behaviour_from must be a date (YYYY-MM-DD)")
+    for key in ("failed_prompt_tokens", "failed_completion_tokens", "failed_cost_microusd"):
+        if key not in agent["small_model"]:
+            raise GeneratorError(f"agent.small_model.{key} is missing")
     _range(cfg["zammad_behaviour"]["article_offset_ms"], "zammad_behaviour.article_offset_ms")
 
     grid = cfg["technician_slots"]

@@ -8,7 +8,9 @@ For each arrival this reproduces one agent run, using the live agent's rules
      the small model's output is invalid or unsure.
   3. Building checks (only when the building is resolved): coverage, the SLA
      deadlines with the vendored sla.py, free technician slots from the slot
-     book, the contract clause, and the cost limit check.
+     book, the contract clause, and the cost limit check. Requests from
+     agent.current_behaviour_from on use the help desk as of 2026-12-03: the
+     contract's canton plus its Annex B overrides; older ones the building's canton.
   4. The decision by the role card's rules: any matching rule escalates, no
      rule means routine. A routine run holds the first free slot.
   5. The timeline of tool calls, so the writers can produce realistic rows.
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from packs.fm.generator import agent_facts as F
 from packs.fm.generator.arrivals import Arrival
@@ -88,6 +90,8 @@ class Triage:
     sla_achievable: bool | None           # None when not checked (emergency, no slot, no SLA)
     held_slot_id: int | None              # routine runs only
     sla_rule: SlaRule | None
+    calendar_canton: str | None      # what compute_sla_deadline reports; None before the switch
+    calendar_overrides: int | None   # number of the contract's override days; None before the switch
     response_due: datetime | None    # exact, from sla.py
     resolution_due: datetime | None
     fm_sla_due: datetime | None      # response_due cut to whole seconds, as Zammad stores it
@@ -111,6 +115,12 @@ class Lookups:
                           int(r["response_hours"]), int(r["resolution_hours"]),
                           r["business_hours_only"] == "t", r["clause_ref"])
                       for r in ref.rows("helpdesk", "sla_rules")}
+        # Since 2026-12-03: the contract's business-hours canton and its Annex B days.
+        self.contract_canton = {n: c["business_hours_canton"] for n, c in contracts.items()}
+        self.overrides: dict[str, dict[date, bool]] = {n: {} for n in contracts}
+        number_of = {c["id"]: n for n, c in contracts.items()}
+        for o in ref.rows("helpdesk", "contract_calendar_overrides"):
+            self.overrides[number_of[o["contract_id"]]][date.fromisoformat(o["day"])] = o["is_holiday"] == "t"
 
     def rule(self, contract_number: str, urgency: str) -> SlaRule:
         key = (self.contract_id[contract_number], urgency)
@@ -129,14 +139,17 @@ class Lookups:
 # SLA deadlines: the agent's own code, the agent's own inputs
 # ---------------------------------------------------------------------------
 
-def sla_deadlines(sla, rule: SlaRule, article_at: datetime, canton: str):
+def sla_deadlines(sla, rule: SlaRule, article_at: datetime, canton: str,
+                  overrides: dict[date, bool] | None = None):
     """Response and resolution deadlines exactly as the live agent computes them.
 
-    canton is the BUILDING's canton, because that is what the help desk uses
-    today (server.py). The contract says clause 1.2. M3 shows the difference.
+    Before 2026-12-03 the agent passed the BUILDING's canton and no overrides.
+    Since then it passes the contract's business_hours_canton and the contract's
+    overrides (sla.py commit 2bc67ea). overrides=None calls sla.py the old way.
     """
-    response = sla.deadline(article_at, rule.response_hours, rule.business_hours_only, canton)
-    resolution = sla.deadline(article_at, rule.resolution_hours, rule.business_hours_only, canton)
+    extra = {} if overrides is None else {"overrides": overrides}
+    response = sla.deadline(article_at, rule.response_hours, rule.business_hours_only, canton, **extra)
+    resolution = sla.deadline(article_at, rule.resolution_hours, rule.business_hours_only, canton, **extra)
     return response, resolution, response.replace(microsecond=0)
 
 
@@ -157,6 +170,11 @@ def triage_one(arrival: Arrival, run_no: int, cfg: dict, look: Lookups, sla, boo
                         f"{arrival.unit_number}:{arrival.received_at.isoformat()}")
     intake, agent = cfg["intake"], cfg["agent"]
     reasons: set[str] = set()
+    current = arrival.received_at.date() >= agent["current_behaviour_from"]
+    # Draws added in M4.3 use their own stream, so the main stream (and with it every
+    # existing request) stays exactly as before.
+    rng_usage = random.Random(f"{cfg['seed']}:usage:{arrival.building_code}:"
+                              f"{arrival.unit_number}:{arrival.received_at.isoformat()}")
 
     # 1. Intake ----------------------------------------------------------------
     article_at = arrival.received_at + _ms(_uniform_int(rng, cfg["zammad_behaviour"]["article_offset_ms"]))
@@ -208,11 +226,16 @@ def triage_one(arrival: Arrival, run_no: int, cfg: dict, look: Lookups, sla, boo
 
     roll = rng.random()
     if roll < agent["small_model_invalid_share"]:
-        # Output failed validation: logged without tokens or cost (SOURCED: run 97).
-        latency = _uniform_int(rng, agent["small_model"]["failed_latency_ms"])
+        # Output failed validation. Logged without tokens or cost before the switch
+        # (SOURCED: run 97), with them after it (dispatch-workflow, 2026-12-03).
+        sm = agent["small_model"]
+        latency = _uniform_int(rng, sm["failed_latency_ms"])
         clock = clock + _ms(latency)
-        extractions.append(Extraction(1, "small_model", agent["small_model"]["name"], None, None, None,
-                                      None, 1, None, None, None, latency, clock))
+        usage = ((_uniform_int(rng_usage, sm["failed_prompt_tokens"]),
+                  _uniform_int(rng_usage, sm["failed_completion_tokens"]),
+                  _uniform_int(rng_usage, sm["failed_cost_microusd"])) if current else (None, None, None))
+        extractions.append(Extraction(1, "small_model", sm["name"], None, None, None,
+                                      None, 1, *usage, latency, clock))
         extractions.append(model_call(2, "large_model", low=False))
     elif roll < agent["small_model_invalid_share"] + agent["small_model_low_confidence_share"]:
         extractions.append(model_call(1, "small_model", low=True))
@@ -231,13 +254,21 @@ def triage_one(arrival: Arrival, run_no: int, cfg: dict, look: Lookups, sla, boo
     # 3. Building checks ---------------------------------------------------------
     covered, rule, candidates, no_slot_reason, sla_achievable = None, None, [], None, None
     response_due = resolution_due = fm_sla_due = None
+    calendar_canton = calendar_overrides = None
     if building_resolved:
         call("check_coverage")
         covered = look.covered(arrival.contract_number, category)
         call("compute_sla_deadline")
         rule = look.rule(arrival.contract_number, urgency)
         # The agent uses the article time with full precision (SOURCED: ticket 102).
-        response_due, resolution_due, fm_sla_due = sla_deadlines(sla, rule, article_at, arrival.canton)
+        if current:
+            calendar_canton = look.contract_canton[arrival.contract_number]
+            overrides = look.overrides[arrival.contract_number]
+            calendar_overrides = len(overrides)
+            response_due, resolution_due, fm_sla_due = sla_deadlines(
+                sla, rule, article_at, calendar_canton, overrides)
+        else:
+            response_due, resolution_due, fm_sla_due = sla_deadlines(sla, rule, article_at, arrival.canton)
         call("find_technician")
         candidates = book.find(arrival.region, category, clock)   # free slots from "now"
         if not candidates:
@@ -284,7 +315,7 @@ def triage_one(arrival: Arrival, run_no: int, cfg: dict, look: Lookups, sla, boo
         approval_reason="; ".join(F.RULES[r][0] for r in ordered) if escalated else None,
         covered=covered, candidate_slot_ids=tuple(c.id for c in candidates),
         no_slot_reason=no_slot_reason, sla_achievable=sla_achievable, held_slot_id=held_slot_id,
-        sla_rule=rule,
+        sla_rule=rule, calendar_canton=calendar_canton, calendar_overrides=calendar_overrides,
         response_due=response_due, resolution_due=resolution_due, fm_sla_due=fm_sla_due,
         extractions=tuple(extractions), tool_calls=tuple(calls),
         run_started_at=run_started_at, run_finished_at=run_finished_at,

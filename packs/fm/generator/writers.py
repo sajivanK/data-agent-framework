@@ -218,8 +218,12 @@ class TicketWriter:
             self.customer = CUSTOMER_ID_OFFSET + ids.unit_id[(a.building_code, a.unit_number)]
         else:
             self.customer = CUSTOMER_ID_OFFSET + 90000 + ids.building_seq[a.building_code]
+        # Zammad organization of the ticket: none for a sender it does not know. Zammad
+        # creates such a sender as a new customer without organization (SOURCED: 54106).
+        self.organization_id = ids.org_of_contract[a.contract_number]
         if "unknown_sender" in self.t.reasons:
             self.customer += 50000            # someone the help desk does not know
+            self.organization_id = None
         self.history: list[dict] = []
         self.articles: list[dict] = []
         empty = cfg["zammad_behaviour"]["empty_text_field"]
@@ -361,7 +365,7 @@ class TicketWriter:
         return {
             "id": self.ticket_id, "number": str(TICKET_NUMBER_OFFSET + self.life.run_no),
             "group_id": self.ids.group[f["group"]], "priority_id": self.ids.priority[f["priority"]],
-            "state_id": self.ids.state[f["state"]], "organization_id": self.ids.org_of_contract[a.contract_number],
+            "state_id": self.ids.state[f["state"]], "organization_id": self.organization_id,
             "owner_id": self.ids.system_user,            # tickets stay unassigned (SOURCED: owner set once in 38)
             "customer_id": self.customer,
             "first_response_at": None,                   # a public note does not set it (SPEC 12)
@@ -405,6 +409,12 @@ def _tool_json(life: Life, call, writer: TicketWriter, ids: Ids, book) -> tuple[
                "response_due_utc": iso_utc(t.response_due), "resolution_due_utc": iso_utc(t.resolution_due),
                "response_due_local": swiss_label(t.response_due),
                "resolution_due_local": swiss_label(t.resolution_due)}
+        if t.calendar_canton is not None:
+            # Since 2026-12-03 the result names the calendar it used (SOURCED: help desk
+            # reports of 2026-12-03). calendar_source is left out: its values are not
+            # known from live data yet.
+            res.update({"calendar_canton": t.calendar_canton, "building_canton": a.canton,
+                        "calendar_overrides": t.calendar_overrides})
         return args, res
     if call.tool == "find_technician":
         args = {"category": t.category, "building_code": a.building_code}
@@ -434,7 +444,7 @@ def _tool_json(life: Life, call, writer: TicketWriter, ids: Ids, book) -> tuple[
                   "priority": t.zammad_priority or F.ZAMMAD_DEFAULT_PRIORITY, "ticket_id": ticket_id,
                   "created_at": iso_z(a.received_at), "customer_id": writer.customer,
                   "fm_category": t.category, "fm_agent_status": t.agent_status,
-                  "organization_id": ids.org_of_contract[a.contract_number]}
+                  "organization_id": writer.organization_id}
         if t.building_resolved:   # keys only when the building is known: ASSUMPTION (run 97 not exported)
             args.update({"sla_due_utc": iso_utc(t.response_due), "unit_number": a.unit_number or "",
                          "building_code": a.building_code})
