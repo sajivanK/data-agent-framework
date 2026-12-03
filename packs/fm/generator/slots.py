@@ -42,6 +42,12 @@ class SlotAction:
     slot_id: int
     action: str                  # hold, book (a human books a free slot), confirm (held -> booked), release
     run_no: int
+    user_id: int | None = None   # the dispatcher's Zammad user id; None for the agent's hold
+
+    @property
+    def actor(self) -> str:
+        """As the help desk's slot_events records it (migration 008)."""
+        return "agent" if self.action == "hold" else "dispatcher"
 
 
 @dataclass
@@ -77,29 +83,29 @@ class SlotBook:
         return (region, category) in self._by_skill
 
     def _change(self, slot: Slot, at: datetime, action: str, run_no: int,
-                expect: str, status: str, held_for: int | None) -> None:
+                expect: str, status: str, held_for: int | None, user_id: int | None = None) -> None:
         if slot.status != expect:
             raise GeneratorError(f"slot {slot.id} is {slot.status}, cannot {action} it")
         slot.status, slot.held_for_run = status, held_for
-        self.log.append(SlotAction(at, slot.id, action, run_no))
+        self.log.append(SlotAction(at, slot.id, action, run_no, user_id))
 
     def hold(self, slot: Slot, run_no: int, at: datetime) -> None:
         """The agent holds a free slot (hold_slot)."""
         self._change(slot, at, "hold", run_no, "free", "held", run_no)
 
-    def confirm(self, slot: Slot, run_no: int, at: datetime) -> None:
-        """A dispatcher confirms the slot the agent held. SIMULATED (no tool in the help desk)."""
-        self._change(slot, at, "confirm", run_no, "held", "booked", run_no)
+    def confirm(self, slot: Slot, run_no: int, at: datetime, user_id: int) -> None:
+        """A dispatcher confirms the slot the agent held (help desk confirm_slot, since 2026-12-03)."""
+        self._change(slot, at, "confirm", run_no, "held", "booked", run_no, user_id)
 
-    def book(self, slot: Slot, run_no: int, at: datetime) -> None:
-        """A dispatcher books a free slot directly. SIMULATED (no tool in the help desk)."""
-        self._change(slot, at, "book", run_no, "free", "booked", run_no)
+    def book(self, slot: Slot, run_no: int, at: datetime, user_id: int) -> None:
+        """A dispatcher books a free slot directly (help desk book_slot, since 2026-12-03)."""
+        self._change(slot, at, "book", run_no, "free", "booked", run_no, user_id)
 
-    def release(self, slot: Slot, run_no: int, at: datetime) -> None:
-        """Give a held slot back (release_slot: only the run that holds it)."""
+    def release(self, slot: Slot, run_no: int, at: datetime, user_id: int) -> None:
+        """A dispatcher gives a held slot back (release_slot: only the run that holds it)."""
         if slot.held_for_run != run_no:
             raise GeneratorError(f"run {run_no} cannot release slot {slot.id}, run {slot.held_for_run} holds it")
-        self._change(slot, at, "release", run_no, "held", "free", None)
+        self._change(slot, at, "release", run_no, "held", "free", None, user_id)
 
 
 def build_slot_book(cfg: dict, ref) -> SlotBook:

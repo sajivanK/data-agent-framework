@@ -18,10 +18,22 @@ models:
         data_tests: [not_null]
 
   - name: calendars
-    description: One row per business-hours calendar (SPEC 5.2), generated from config.
+    description: >-
+      One row per business-hours calendar (SPEC 5.2). Canton calendars (ch-lu, 24x7)
+      come from config; contract calendars (contract:AFS-2026-002) are a canton's
+      holidays plus the contract's overrides from the help desk (Annex B, v1.4).
     columns:
       - name: calendar_id
         data_tests: [unique, not_null]
+      - name: base_calendar_id
+        description: The canton calendar a contract calendar starts from (itself for a canton calendar).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('calendars'), field: calendar_id}
+      - name: override_days
+        description: Number of override rows the contract has (0 for canton calendars).
+        data_tests: [not_null]
       - name: timezone
         data_tests: [not_null]
       - name: business_hours
@@ -98,6 +110,8 @@ models:
         data_tests: [not_null]
       - name: is_active
         data_tests: [not_null]
+      - name: home_subdivision
+        description: Canton whose public holidays the technician keeps (help desk home_canton).
 
   - name: contracts
     description: One row per service contract (SPEC 5.7).
@@ -202,7 +216,9 @@ models:
                 field: value
                 to_where: "enum_name = 'sla_clock'"
       - name: calendar_id
-        description: The calendar the contract names (clause 1.2). Missing config fails here.
+        description: >-
+          The contract's own calendar (contract:<number>): the canton its clause 1.2 names,
+          plus the days of Annex B. Missing config fails here.
         data_tests:
           - not_null
           - relationships:

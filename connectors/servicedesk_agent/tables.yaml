@@ -14,7 +14,7 @@
 # - document_chunks: contract text, used by the knowledge server, not analytics
 
 connector: servicedesk_agent
-tested_versions: ["migrations 1-6 (2026-12)"]
+tested_versions: ["migrations 1-9 (2026-12, main 4b66a2c + review-followups 5afad6a)"]
 
 tables:
   client_orgs:
@@ -68,6 +68,8 @@ tables:
       - {name: skills, type: "text[]", expr: "skills::text[]"}
       - {name: region, type: text}
       - {name: active, type: boolean}
+      # Migration 008: the canton whose public holidays the technician keeps (no slots then).
+      - {name: home_canton, type: text, expr: "home_canton::text"}
 
   contracts:
     primary_key: [id]
@@ -81,6 +83,21 @@ tables:
       - {name: valid_to, type: date}
       - {name: cost_limit_rappen, type: integer}
       - {name: after_hours_service, type: boolean}
+      # dispatch-workflow: the canton of the contract's business-hours calendar (clause 1.2).
+      # deployment.yaml contract_calendars must agree with it (dbt test).
+      - {name: business_hours_canton, type: text, expr: "business_hours_canton::text"}
+
+  contract_calendar_overrides:
+    # Migration 008/009: days a contract adds to (is_holiday true) or removes from
+    # (false) its canton's legal holidays. Annex B of contract v1.4 lists the result.
+    # created_at dates additions only: a later change or a deletion leaves no record.
+    primary_key: [contract_id, day]
+    columns:
+      - {name: contract_id, type: bigint}
+      - {name: day, type: date}
+      - {name: is_holiday, type: boolean}
+      - {name: name, type: text}
+      - {name: created_at, type: timestamptz}
 
   contract_coverage:
     primary_key: [contract_id, category]
@@ -207,6 +224,8 @@ tables:
       - {name: run_id, type: bigint}
       - {name: reason, type: text}
       - {name: status, type: text, expr: "status::text"}
+      # Who decided: a Zammad user id, never a name (dispatch-workflow).
+      - {name: decided_by_zammad_user_id, type: bigint}
       - {name: decided_at, type: timestamptz}
       - {name: created_at, type: timestamptz}
 
@@ -219,3 +238,18 @@ tables:
       - {name: ends_at, type: timestamptz}
       - {name: status, type: text, expr: "status::text"}
       - {name: held_for_run_id, type: bigint}
+
+  slot_events:
+    # Migration 008: one row per status change of a technician slot, written by a
+    # trigger, append-only. actor: agent (hold_slot), dispatcher, or system (plain SQL).
+    # History starts on 2026-12-03 (migration 008): slots changed before have no rows.
+    primary_key: [id]
+    columns:
+      - {name: id, type: bigint}
+      - {name: slot_id, type: bigint}
+      - {name: run_id, type: bigint}
+      - {name: from_status, type: text, expr: "from_status::text"}
+      - {name: to_status, type: text, expr: "to_status::text"}
+      - {name: actor, type: text}
+      - {name: zammad_user_id, type: bigint}
+      - {name: at, type: timestamptz}

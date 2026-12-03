@@ -120,6 +120,9 @@ select
     coalesce(h.reopen_count, 0)::integer       as reopen_count,
     b.updated_at,
     b.run_id                                   as source_run_id,
+    -- Zammad organization of the ticket. NULL for a sender Zammad does not know
+    -- (unknown_sender): such a work order has no client, contract or SLA policy.
+    b.organization_id                          as source_organization_id,
     'zammad'                                   as source_system,
     'tickets:' || b.ticket_id                  as source_id
 from base b

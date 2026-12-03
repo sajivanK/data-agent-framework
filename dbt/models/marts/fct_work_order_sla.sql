@@ -19,14 +19,27 @@
 --                            still counts, the resolution is excluded, because no work
 --                            was promised (M3 decision)
 --
--- The *_building_calendar columns repeat the calculation the way the help desk's
--- sla.py does it today (the building's canton). They exist only for the cross-check
--- against fm_sla_due, and to show where the contract and the help desk disagree.
+--   calendar     24x7 for 24x7 policies, otherwise the CONTRACT's calendar (clause 1.2
+--                canton plus Annex B overrides), otherwise the location's calendar.
+--                Every ticket is judged by the contract calendar as it stands today
+--                (M4 decision), also tickets from before Annex B existed.
+--
+-- The *_agent_calendar columns repeat the calculation on the calendar the help desk's
+-- agent actually used for that ticket, as its compute_sla_deadline result reports it:
+--   reported_canton_with_overrides  the reported canton plus the contract's overrides
+--                                   (result says calendar_overrides > 0)
+--   reported_canton                 the reported canton's legal holidays only
+--   building_canton                 nothing reported: calls before 2026-12-03 used the
+--                                   building's canton
+-- They exist for the cross-check against fm_sla_due, and to show where today's
+-- contract calendar and the agent's deadline disagree.
 with work_orders as (select * from {{ ref('work_orders') }}),
 policies as (select * from {{ ref('sla_policies') }}),
 locations as (select * from {{ ref('locations') }}),
 tickets as (select ticket_id, fm_sla_due from {{ ref('stg_zammad__tickets') }}),
 runs as (select work_order_id, human_decision from {{ ref('automation_runs') }}),
+calendars as (select * from {{ ref('calendars') }}),
+agent_calendar as (select * from {{ ref('stg_helpdesk__ticket_sla_calendar') }}),
 latest_load as (
     select snapshot_exported_at as as_of
     from {{ source('ops', 'load_runs') }}
@@ -39,6 +52,7 @@ base as (
         w.number,
         w.status,
         w.priority,
+        w.priority_source,
         w.created_at                           as started_at,
         w.first_response_at,
         w.completed_at,
@@ -52,7 +66,17 @@ base as (
         case when p.clock = '24x7' then '24x7'
              when p.calendar_id is not null then 'contract'
              else 'location' end               as calendar_basis,
-        case when p.clock = '24x7' then '24x7' else l.calendar_id end as building_calendar_id,
+        case when p.clock = '24x7' then '24x7'
+             when ac.calendar_canton is null then l.calendar_id
+             when coalesce(ac.calendar_overrides, 0) > 0
+                  and pc.subdivision = ac.calendar_canton then p.calendar_id
+             else rc.calendar_id end           as agent_calendar_id,
+        case when p.clock = '24x7' then '24x7'
+             when ac.calendar_canton is null then 'building_canton'
+             when coalesce(ac.calendar_overrides, 0) > 0 then 'reported_canton_with_overrides'
+             else 'reported_canton' end        as agent_calendar_basis,
+        ac.calendar_canton                     as agent_reported_canton,
+        ac.calendar_overrides                  as agent_reported_override_days,
         t.fm_sla_due                           as agent_response_due_at,
         case when w.status = 'cancelled' then 'cancelled'
              when r.human_decision = 'rejected' then 'rejected_by_dispatcher'
@@ -64,6 +88,10 @@ base as (
     left join locations l on l.location_id = w.location_id
     left join tickets t on 'tickets:' || t.ticket_id = w.source_id
     left join runs r on r.work_order_id = w.work_order_id
+    left join agent_calendar ac on 'tickets:' || ac.zammad_ticket_id = w.source_id
+    left join calendars pc on pc.calendar_id = p.calendar_id
+    left join calendars rc on rc.contract_number is null and rc.calendar_id <> '24x7'
+                          and rc.subdivision = ac.calendar_canton
     cross join latest_load a
 ),
 positions as (
@@ -73,7 +101,7 @@ positions as (
         {{ business_position('b.calendar_id', 'b.as_of') }}                as as_of_pos,
         {{ business_position('b.calendar_id', 'b.first_response_at') }}    as response_pos,
         {{ business_position('b.calendar_id', 'b.completed_at') }}         as resolution_pos,
-        {{ business_position('b.building_calendar_id', 'b.started_at') }}  as building_start_pos
+        {{ business_position('b.agent_calendar_id', 'b.started_at') }}     as agent_start_pos
     from base b
 ),
 deadlines as (
@@ -83,10 +111,10 @@ deadlines as (
         p.start_pos + p.resolution_target_min * 60                       as resolution_due_pos,
         {{ business_moment('p.calendar_id', 'p.start_pos + p.response_target_min * 60') }}   as response_due_at,
         {{ business_moment('p.calendar_id', 'p.start_pos + p.resolution_target_min * 60') }} as resolution_due_at,
-        {{ business_moment('p.building_calendar_id', 'p.building_start_pos + p.response_target_min * 60') }}
-                                                                         as response_due_at_building_calendar,
-        {{ business_moment('p.building_calendar_id', 'p.building_start_pos + p.resolution_target_min * 60') }}
-                                                                         as resolution_due_at_building_calendar
+        {{ business_moment('p.agent_calendar_id', 'p.agent_start_pos + p.response_target_min * 60') }}
+                                                                         as response_due_at_agent_calendar,
+        {{ business_moment('p.agent_calendar_id', 'p.agent_start_pos + p.resolution_target_min * 60') }}
+                                                                         as resolution_due_at_agent_calendar
     from positions p
 )
 select
@@ -94,6 +122,7 @@ select
     d.number,
     d.status,
     d.priority,
+    d.priority_source,
     d.sla_policy_id,
     d.clock,
     d.calendar_id,
@@ -132,9 +161,12 @@ select
         else 'on_track'
     end                                        as resolution_status,
 
-    -- The help desk's way (building canton), for the cross-check only
-    d.building_calendar_id,
-    d.response_due_at_building_calendar,
-    d.resolution_due_at_building_calendar,
+    -- The calendar the agent used, for the cross-check only
+    d.agent_calendar_id,
+    d.agent_calendar_basis,
+    d.agent_reported_canton,
+    d.agent_reported_override_days,
+    d.response_due_at_agent_calendar,
+    d.resolution_due_at_agent_calendar,
     d.agent_response_due_at
 from deadlines d

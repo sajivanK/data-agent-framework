@@ -103,11 +103,17 @@ Grain: one row per business-hours calendar.
 
 | Column | Type | Notes |
 |---|---|---|
-| calendar_id | text PK req | e.g. `ch-zh`, `24x7` |
+| calendar_id | text PK req | e.g. `ch-zh`, `24x7`, `contract:AFS-2026-002` |
 | name | text req | |
 | timezone | text req | IANA, e.g. `Europe/Zurich` |
 | business_hours | jsonb req | `{"mon":[["08:00","17:00"]], ...}`; `24x7` has every day `[["00:00","24:00"]]` |
 | holidays | jsonb req | list of ISO dates, may be empty |
+| base_calendar_id | text req | the canton calendar a contract calendar starts from; itself otherwise |
+| subdivision | text opt | canton |
+| contract_number | text opt | set for contract calendars |
+| override_days | integer req | override rows of the contract (0 for canton calendars) |
+
+Two kinds (M4): **canton calendars** generated from config and the `holidays` package (names in `calendars.language`), and one **contract calendar** per contract: the canton's legal holidays plus the help desk's `contract_calendar_overrides` (true adds a day off, false removes one). That is what Annex B of contract v1.4 lists and what `sla.py` uses since 2026-12-03.
 
 ### 5.3 locations
 
@@ -165,6 +171,7 @@ Grain: one row per person who performs work.
 | team_id | text FK cap | |
 | is_internal | boolean req | |
 | trades | text[] req | canonical categories the person is qualified for |
+| home_subdivision | text opt | canton whose public holidays the person keeps (M4) |
 | source_trades | text[] cap | the source's skills, kept because several map to one canonical category (M2) |
 | home_region | text cap | |
 | is_active | boolean req | |
@@ -315,6 +322,7 @@ Grain: one row per run of an automation (AI agent, rule engine) on a work order.
 | needed_human | boolean cap | |
 | human_decision | text cap | approval outcome |
 | human_decided_at | timestamptz cap | |
+| human_decided_by_id | text cap | the deciding user, same id space as `work_order_events.actor_id` (M4) |
 | started_at | timestamptz req | |
 | finished_at | timestamptz cap | |
 
@@ -578,6 +586,16 @@ Agreed 2026-12-03 (M3, SLA engine):
 - **At risk**: still open and the deadline is within `at_risk_threshold_min` business minutes on the effective calendar.
 - **Cross-check result**: on synthetic data, our SQL deadlines equal the agent's `fm_sla_due` (Python `sla.py`) on every ticket, largest difference under 1 second. It understates retries, because the help desk logs a failed model call without cost (M7 list).
 
+Agreed 2026-12-03 (M4.1, after the help desk's dispatch-workflow and calendar-and-slot-events work):
+- **Contract calendars**: SLA policies use the contract's own calendar (`contract:<number>`): the canton of clause 1.2 plus Annex B overrides from the help desk. `deployment.yaml contract_calendars` must name the same canton as the help desk's `contracts.business_hours_canton`; the test `contract_calendars_match_source` fails otherwise.
+- **Judge by today's contract, cross-check by the agent's calendar**: every ticket is judged by the contract calendar as it stands today, also tickets from before Annex B existed. The cross-check repeats the calculation on the calendar the agent reported for that ticket (`calendar_canton`, plus overrides when `calendar_overrides > 0`), or the building's canton for calls from before 2026-12-03. Where the two disagree, `sla_contract_calendar_moves_deadline` lists it; trust receipts (M4.2) count "deadline differs" and "outcome differs" separately.
+- **Holiday names** are fixed to German (`calendars.language: de`), as in Annex B. Dates never depended on the locale.
+- **Slot history** (`slot_events`) starts on 2026-12-03 on live data (help desk migration 008). Dispatch-speed metrics (hold to confirm) cover only tickets from then on; answers must say so.
+- **Approval decider**: `automation_runs.human_decided_by_id` is the Zammad user id from `approvals.decided_by_zammad_user_id`, in the same id space as `work_order_events.actor_id`. NULL for decisions before 2026-12-03.
+- **Override history**: `contract_calendar_overrides.created_at` dates additions only (help desk migration 009); a changed or removed day leaves no record.
+- **Unknown senders** (first live export with 38 tickets): a ticket with no Zammad organization has no client, contract or SLA policy; its SLA status is `not_applicable`. Client, contract and SLA policy are required only when the ticket has an organization (`work_orders.source_organization_id`); the warning `work_orders_without_client` lists the rest. The generator never produced this case (generator sync).
+- **Cross-check needs the same urgency**: `sla_engine_matches_agent_sla_py` compares only work orders whose priority comes from the agent's run. Without the run (deleted by a demo reset), the priority falls back to Zammad's, which has no emergency; live tickets 54074, 54084, 54087, 54091 and 54098 were emergencies judged as p2. They are listed by the warning `sla_fallback_priority_disagrees_with_agent`, and their SLA results count as uncertain in trust receipts (M4.2).
+
 ## 12. Demo data (M1)
 
 The live Zammad holds 9 tickets, all `new`. Analytics needs months of history.
@@ -611,14 +629,14 @@ Ticket row after the sequence: `close_at` = first close, `last_close_at` = lates
 
 The generator uses distinct users for scripted creation, customers, human dispatchers, the service agent and the system user, so actor typing is clean in synthetic data.
 
-### Simulated parts (the live help desk does not record these yet)
+### Simulated parts
 
-The agent's behaviour is copied from the live system (`packs/fm/generator/agent_facts.py`, every fact with its source). The human side is **simulated** from the rates in `synthetic.yaml`, because the live help desk has no workflow for it (decided 2026-12-02):
+The agent's behaviour is copied from the live system (`packs/fm/generator/agent_facts.py`, every fact with its source). The human side is **simulated** from the rates in `synthetic.yaml` (decided 2026-12-02). Since 2026-12-03 the help desk records approvals and slot changes itself, so those rows now have a live counterpart with the same shape:
 
-| Simulated | Live today | M7 |
+| Simulated | Live since 2026-12-03 | Still to do |
 |---|---|---|
-| Approvals decided: `approved`, `edited`, `rejected` with `decided_at` | inserted as `pending`, never decided | build an approval workflow |
-| Held slots confirmed (`held` to `booked`); free slots booked by a dispatcher; slots released when unused | held slots stay held; no booking tool | build confirm and book tools |
+| Approvals decided: `approved`, `edited`, `rejected` with `decided_at` and `decided_by_zammad_user_id` | `scripts/dispatch.py` and the facility tools record decisions | generator sync: rates from live decisions once there are enough |
+| Held slots confirmed (`held` to `booked`); free slots booked by a dispatcher; slots released when unused; every change in `slot_events` (agent hold, dispatcher with a user id) | `confirm_slot`, `book_slot`, `release_slot`; trigger-written `slot_events` | generator sync: skip slots on home-canton holidays, contract calendars with overrides for `fm_sla_due` |
 | Emergencies handled by an on-call technician, and work without a free slot by an external firm (no slot) | not recorded | decide how to record them |
 | Dispatcher replies, state changes, merges, reopens | done by hand in Zammad | real data replaces it |
 

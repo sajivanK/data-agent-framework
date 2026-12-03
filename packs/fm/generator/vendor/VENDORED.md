@@ -1,11 +1,11 @@
 # Vendored files
 
-Copies of code from other projects. Never edit these files here: change the
-original, then copy it again and update the checksum below.
-
 | File | Source | Commit | SHA-256 |
 |---|---|---|---|
-| sla.py | service-desk-agent/mcp_servers/facility/sla.py | 619e22a | edf4c8637c34ca2b15584b0a23d6213eb725f45bdcb866f97414692753206433 |
+| sla.py | service-desk-agent/mcp_servers/facility/sla.py | 2bc67ea | e4f9beccfdb4410e250f8e725a5f2c0b4225873f399331b3213cee3c229d23ff |
 
-The generator checks this checksum on start and refuses to run if the copy was
-edited, because fm_sla_due must be calculated exactly like the live agent does.
+History:
+- 2bc67ea (2026-12-03): optional `overrides` parameter on `is_business_day`, `add_business_hours`
+  and `deadline` (contract calendar overrides, Annex B). Without it, results are identical
+  to 619e22a (tested in the help desk). The generator does not pass overrides yet (generator sync).
+- 619e22a: first vendored copy.

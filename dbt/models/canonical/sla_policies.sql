@@ -1,6 +1,7 @@
 -- sla_policies: one row per set of SLA targets (SPEC 5.9): one per contract and urgency.
--- calendar_id is the calendar the CONTRACT names (clause 1.2), not the building's.
--- How it is applied (24x7 clock, contract calendar, location fallback) is M3.
+-- calendar_id is the CONTRACT's calendar (contract:<number>): the canton its clause 1.2
+-- names plus the days its Annex B adds or removes. Not the building's canton.
+-- How it is applied (24x7 clock, contract calendar, location fallback): fct_work_order_sla.
 with sla_rules as (
     select * from {{ source('helpdesk', 'sla_rules') }}
 ),
@@ -20,7 +21,7 @@ select
     p.priority,
     r.urgency                                  as source_priority,
     case when r.business_hours_only then 'business_hours' else '24x7' end as clock,
-    cc.calendar_id,
+    case when cc.contract_number is not null then 'contract:' || cc.contract_number end as calendar_id,
     cc.clause_ref                              as calendar_clause_ref,
     {{ setting('sla_pause_on_hold') }}::boolean                         as pause_on_hold,
     r.response_hours * 60                      as response_target_min,

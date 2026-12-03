@@ -319,6 +319,12 @@ sources:
             data_tests: [unique, not_null]
           - name: name
             data_tests: [unique, not_null]
+          - name: home_canton
+            description: Canton whose public holidays the technician keeps (no slots on those days).
+            data_tests:
+              - not_null:
+                  config:
+                    where: "active"
       - name: contracts
         data_tests:
           - expression_is_true:
@@ -338,6 +344,11 @@ sources:
                     field: contract_number
                   config:
                     severity: warn
+          - name: business_hours_canton
+            description: >-
+              Canton of the contract's business-hours calendar (clause 1.2). Compared with
+              deployment.yaml contract_calendars by contract_calendars_match_source.
+            data_tests: [not_null]
           - name: client_org_id
             data_tests:
               - not_null
@@ -537,6 +548,14 @@ sources:
                     to: source('helpdesk', 'enum_values')
                     field: value
                     to_where: "enum_name = 'approval_status'"
+          - name: decided_by_zammad_user_id
+            description: The Zammad user id of the dispatcher who decided (never a name).
+        data_tests:
+          - expression_is_true:
+              name: approvals_decided_have_a_decision_time
+              description: A decided approval has a decision time, a pending one has none.
+              arguments:
+                expression: "(status = 'pending') = (decided_at is null)"
       - name: technician_slots
         data_tests:
           - expression_is_true:
@@ -569,6 +588,81 @@ sources:
                     to: source('helpdesk', 'enum_values')
                     field: value
                     to_where: "enum_name = 'slot_status'"
+      - name: contract_calendar_overrides
+        description: Days a contract adds to (is_holiday) or removes from its canton's legal holidays (Annex B).
+        data_tests:
+          - unique_combination_of_columns:
+              arguments:
+                combination_of_columns: [contract_id, day]
+        columns:
+          - name: contract_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'contracts')
+                    field: id
+          - name: day
+            data_tests: [not_null]
+          - name: is_holiday
+            data_tests: [not_null]
+          - name: name
+            data_tests: [not_null]
+      - name: slot_events
+        description: >-
+          One row per status change of a technician slot (trigger, append-only). History
+          starts on 2026-12-03 (help desk migration 008): older changes have no rows.
+        data_tests:
+          - expression_is_true:
+              name: slot_events_change_the_status
+              arguments: {expression: "from_status <> to_status"}
+          - expression_is_true:
+              name: slot_events_agent_rows_have_no_user
+              description: The agent acts as itself; only dispatchers carry a Zammad user id.
+              arguments: {expression: "actor <> 'agent' or zammad_user_id is null"}
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+          - name: slot_id
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('helpdesk', 'technician_slots')
+                    field: id
+          - name: run_id
+            data_tests:
+              - relationships:
+                  description: Warns, because demo resets delete runs.
+                  arguments:
+                    to: source('helpdesk', 'agent_runs')
+                    field: id
+                  config:
+                    severity: warn
+          - name: actor
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: ['agent', 'dispatcher', 'system']
+          - name: from_status
+            data_tests:
+              - has_mapping:
+                  name: slot_events_from_status_is_a_slot_status
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'slot_status'"
+          - name: to_status
+            data_tests:
+              - has_mapping:
+                  name: slot_events_to_status_is_a_slot_status
+                  arguments:
+                    to: source('helpdesk', 'enum_values')
+                    field: value
+                    to_where: "enum_name = 'slot_status'"
+          - name: at
+            data_tests: [not_null]
 
   - name: config
     schema: raw_config

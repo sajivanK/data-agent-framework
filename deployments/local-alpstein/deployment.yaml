@@ -94,6 +94,9 @@ category_map:
   other: other
 
 # Business hours per contract, from each contract's clause 1.2.
+# Each contract gets its own calendar in dbt: this canton's legal holidays plus the
+# contract's overrides (help desk contract_calendar_overrides, Annex B of v1.4).
+# A dbt test fails if a canton here disagrees with contracts.business_hours_canton.
 contract_calendars:
   AFS-2026-001: {subdivision: LU, clause_ref: "1.2"}    # "public holidays in the canton of Lucerne"
   AFS-2026-002: {subdivision: ZG, clause_ref: "1.2"}
@@ -103,6 +106,10 @@ calendars:
   country: CH
   timezone: Europe/Zurich
   id_prefix: ch-
+  # Holiday names in German, as in the contracts (Annex B). Fixed, so names do not
+  # depend on the machine's locale. Dates never depend on it.
+  language: de
+  # Calendar range. A dbt test warns 180 days before the last year runs out.
   years: [2025, 2026, 2027]
   business_hours:
     mon: [["08:00", "17:00"]]

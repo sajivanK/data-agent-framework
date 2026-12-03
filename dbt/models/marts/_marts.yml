@@ -46,3 +46,22 @@ models:
               arguments: {to: ref('work_orders'), field: work_order_id}
       - name: as_of
         data_tests: [not_null]
+      - name: calendar_id
+        description: >-
+          The calendar the SLA is judged by: 24x7, the contract's calendar (canton plus
+          Annex B overrides, as it stands today), or the location's calendar.
+      - name: agent_calendar_id
+        description: >-
+          The calendar the help desk's agent used for this ticket (see agent_calendar_basis).
+          Only for the cross-check against fm_sla_due; never used to judge an SLA.
+      - name: agent_calendar_basis
+        description: >-
+          How agent_calendar_id was chosen: 24x7; reported_canton_with_overrides or
+          reported_canton (the agent's compute_sla_deadline result names the canton, since
+          2026-12-03); building_canton (nothing reported: older calls used the building's canton).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['24x7', 'reported_canton_with_overrides', 'reported_canton', 'building_canton']
+              config:
+                where: "sla_policy_id is not null"

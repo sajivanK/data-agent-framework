@@ -20,6 +20,7 @@ select
     )                                          as trades,
     t.skills                                   as source_trades,
     t.region                                   as home_region,
+    t.home_canton                              as home_subdivision,  -- holidays the person keeps
     t.active                                   as is_active,
     'helpdesk'                                 as source_system,
     'technicians:' || t.id                     as source_id

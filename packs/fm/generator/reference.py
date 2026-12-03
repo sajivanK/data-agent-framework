@@ -25,6 +25,7 @@ REFERENCE_TABLES = {
     "helpdesk": [
         "client_orgs", "buildings", "units", "assets", "technicians", "contracts",
         "contract_coverage", "sla_rules", "documents", "enum_values",
+        "contract_calendar_overrides",
     ],
 }
 

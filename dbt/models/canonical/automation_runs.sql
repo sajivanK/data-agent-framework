@@ -33,6 +33,9 @@ select
     (r.decision = 'escalated')                 as needed_human,
     a.status                                   as human_decision,
     a.decided_at                               as human_decided_at,
+    -- Same id space as work_order_events.actor_id (Zammad user id). NULL for decisions
+    -- made before the help desk recorded it (dispatch-workflow, 2026-12-03).
+    a.decided_by_zammad_user_id::text          as human_decided_by_id,
     r.has_error,
     r.started_at,
     r.finished_at,

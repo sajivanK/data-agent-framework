@@ -52,6 +52,7 @@ class Approval:
     status: str                      # approved, edited, rejected
     created_at: datetime
     decided_at: datetime
+    decided_by: int                  # the dispatcher's Zammad user id
 
 
 @dataclass
@@ -259,12 +260,12 @@ class Simulation:
             decided = max(t.run_finished_at + timedelta(seconds=1),
                           at - _minutes(rng, self.cfg["approvals"]["decision_minutes_before_reply"]))
             status = "rejected" if life.duplicate_of else self._outcome(life)
-            life.approval = Approval(status, t.run_finished_at, decided)
+            life.approval = Approval(status, t.run_finished_at, decided, user)
 
         # A duplicate: merge it into the first report, give back any held slot.
         if life.duplicate_of:
             if t.held_slot_id:
-                self.book.release(self.book.get(t.held_slot_id), life.run_no, at)
+                self.book.release(self.book.get(t.held_slot_id), life.run_no, at, user)
             life.state(at, "new", "merged", user)
             life.outcome = "merged"
             return
@@ -281,10 +282,10 @@ class Simulation:
             return
 
         life.state(at, "new", "open", user)
-        visit_end = self._send_technician(life, at, held_slot_id=t.held_slot_id)
+        visit_end = self._send_technician(life, at, user, held_slot_id=t.held_slot_id)
         self._finish_work(life, at, visit_end, user, first_visit=True)
 
-    def _send_technician(self, life: Life, at: datetime, held_slot_id: int | None) -> datetime:
+    def _send_technician(self, life: Life, at: datetime, user: int, held_slot_id: int | None) -> datetime:
         """Confirm the held slot, or book the first free one. Returns when the visit ends."""
         t = life.triage
         if t.urgency == "emergency":
@@ -293,16 +294,16 @@ class Simulation:
         if held_slot_id:
             slot = self.book.get(held_slot_id)
             if slot.starts_at >= at:
-                self.book.confirm(slot, life.run_no, at)
+                self.book.confirm(slot, life.run_no, at, user)
                 life.slot_ids.append(slot.id)
                 return slot.ends_at
             # The held slot already passed while nobody confirmed it: give it back.
-            self.book.release(slot, life.run_no, at)
+            self.book.release(slot, life.run_no, at, user)
         found = self.book.find(t.arrival.region, t.category, at)
         if not found:
             life.contractor_visits += 1       # nobody in the region with the skill: external firm
             return at
-        self.book.book(found[0], life.run_no, at)
+        self.book.book(found[0], life.run_no, at, user)
         life.slot_ids.append(found[0].id)
         return found[0].ends_at
 
@@ -360,7 +361,7 @@ class Simulation:
     def on_redispatch(self, at: datetime, life: Life) -> None:
         user = self._dispatcher(life)
         life.events.append(ZEvent(at, "reply", user))
-        visit_end = self._send_technician(life, at, held_slot_id=None)
+        visit_end = self._send_technician(life, at, user, held_slot_id=None)
         self._finish_work(life, at, visit_end, user, first_visit=False)
 
 

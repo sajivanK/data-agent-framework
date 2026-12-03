@@ -141,3 +141,21 @@ group by 1, 2 order by 1;
 select status, count(*),
        count(*) filter (where starts_at < (select max(snapshot_exported_at) from ops.load_runs)) as in_the_past
 from raw_helpdesk.technician_slots group by 1 order by 1;
+
+\echo '13. Slot history (slot_events) replays to the slot table, and approvals name a decider.'
+\echo '    Expect: mismatched_slots = 0, agent rows only holds, undecided_with_user = 0.'
+with last_event as (
+  select distinct on (slot_id) slot_id, to_status
+  from raw_helpdesk.slot_events order by slot_id, id desc)
+select
+  (select count(*) from raw_helpdesk.technician_slots s join last_event e on e.slot_id = s.id
+    where e.to_status <> s.status)                                          as mismatched_slots,
+  (select count(*) from raw_helpdesk.technician_slots s
+    where s.status <> 'free' and not exists
+      (select 1 from raw_helpdesk.slot_events e where e.slot_id = s.id))    as changed_without_event,
+  (select string_agg(distinct actor || ':' || from_status || '->' || to_status, ', ')
+     from raw_helpdesk.slot_events)                                         as transitions,
+  (select count(*) from raw_helpdesk.approvals
+    where status = 'pending' and decided_by_zammad_user_id is not null)     as undecided_with_user,
+  (select count(*) from raw_helpdesk.approvals
+    where status <> 'pending' and decided_by_zammad_user_id is null)        as decided_without_user;

@@ -43,7 +43,8 @@ from packs.fm.generator.sla_guard import VENDOR_DIR, content_hash
 LOCAL = ZoneInfo("Europe/Zurich")
 GENERATED = {
     "zammad": ["tickets", "ticket_articles", "histories", "history_attributes"],
-    "helpdesk": ["agent_runs", "extractions", "tool_calls", "approvals", "technician_slots"],
+    "helpdesk": ["agent_runs", "extractions", "tool_calls", "approvals", "technician_slots",
+                 "slot_events"],
 }
 TICKET_ID_OFFSET = 1000          # synthetic ticket ids 1001, 1002 ... (live ids are below 200)
 TICKET_NUMBER_OFFSET = 70000     # synthetic ticket numbers 70001 ... (live numbers are 54xxx)
@@ -510,6 +511,7 @@ def write_snapshot(result: Result, cfg: dict, ref, deployment: str, out_dir: Pat
             decided = life.approval.decided_at <= snap
             approvals.append({"run_id": life.run_no, "reason": t.approval_reason,
                               "status": life.approval.status if decided else "pending",
+                              "decided_by_zammad_user_id": life.approval.decided_by if decided else None,
                               "decided_at": hts(life.approval.decided_at) if decided else None,
                               "created_at": hts(life.approval.created_at)})
 
@@ -539,12 +541,23 @@ def write_snapshot(result: Result, cfg: dict, ref, deployment: str, out_dir: Pat
         r["id"] = i
 
     # Slots as of the snapshot: replay every hold, confirm, book and release up to then.
-    status, held_for = {}, {}
-    for action in result.book.log:
+    # Each change is also a slot_events row, as the help desk's trigger writes it
+    # (migration 008): the agent's hold as actor agent without a user, the rest as a
+    # dispatcher with a Zammad user id. Unlike the live table, which starts on
+    # 2026-12-03, the synthetic history covers the whole period.
+    transition = {"hold": ("free", "held"), "confirm": ("held", "booked"),
+                  "book": ("free", "booked"), "release": ("held", "free")}
+    status, held_for, slot_events = {}, {}, []
+    for action in result.book.log:            # log order: the order the changes happened in
         if action.at <= snap:
-            status[action.slot_id] = {"hold": "held", "confirm": "booked", "book": "booked",
-                                      "release": "free"}[action.action]
+            before, after = transition[action.action]
+            status[action.slot_id] = after
             held_for[action.slot_id] = None if action.action == "release" else action.run_no
+            slot_events.append({"id": len(slot_events) + 1, "slot_id": action.slot_id,
+                                "run_id": action.run_no, "from_status": before, "to_status": after,
+                                "actor": action.actor,
+                                "zammad_user_id": None if action.actor == "agent" else action.user_id,
+                                "at": hts(action.at)})
     slots = [{"id": s.id, "technician_id": s.technician_id, "starts_at": hts(s.starts_at),
               "ends_at": hts(s.ends_at), "status": status.get(s.id, "free"),
               "held_for_run_id": held_for.get(s.id)} for s in result.book.slots]
@@ -554,7 +567,7 @@ def write_snapshot(result: Result, cfg: dict, ref, deployment: str, out_dir: Pat
               ("zammad", "histories"): histories, ("zammad", "history_attributes"): ids.history_attribute_rows,
               ("helpdesk", "agent_runs"): runs, ("helpdesk", "extractions"): extractions,
               ("helpdesk", "tool_calls"): tool_calls, ("helpdesk", "approvals"): approvals,
-              ("helpdesk", "technician_slots"): slots}
+              ("helpdesk", "technician_slots"): slots, ("helpdesk", "slot_events"): slot_events}
     counts = {}
     for (source, name), rows in tables.items():
         columns = [c.name for c in dep.sources[source].connector.tables[name].columns]
